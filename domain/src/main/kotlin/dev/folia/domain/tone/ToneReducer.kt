@@ -84,6 +84,16 @@ object ToneReducer {
             },
         )
 
+        is ToneEdit.MoveBand -> tuning(
+            current,
+            current.updateBand(edit.index) {
+                it.copy(
+                    freqHz = clampFinite(edit.hz, ToneLimits.BAND_FREQ_HZ, 1000f),
+                    gainDb = clampFinite(edit.db, ToneLimits.BAND_GAIN_DB, 0f),
+                )
+            },
+        )
+
         is ToneEdit.AddBand -> when {
             current.peq.size >= ToneLimits.MAX_PEQ_BANDS -> current
             else -> tuning(

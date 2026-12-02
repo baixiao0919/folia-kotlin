@@ -42,6 +42,12 @@ sealed interface ToneEdit {
 
     data class SetBandQ(val index: Int, val q: Float) : ToneEdit
 
+    /**
+     * 图形 EQ 拖拽节点：一次手势同时改频率与增益。
+     * 必须是原子意图——拆成两次 dispatch 会让曲线抖两下、并触发两次落盘。
+     */
+    data class MoveBand(val index: Int, val hz: Float, val db: Float) : ToneEdit
+
     /** 追加一段新 EQ；超过上限时 reducer 原样返回，不抛异常。 */
     data class AddBand(val type: FilterType = FilterType.PEAK) : ToneEdit
 

@@ -69,6 +69,13 @@ internal fun AdvancedTonePanel(
             )
         }
 
+        ToneSection(
+            title = "频率响应",
+            supporting = "曲线即引擎实际频响。拖动圆点改该段的频率与增益；默认 20Hz–20kHz 对数轴，±24dB。",
+        ) {
+            EqCurveEditor(prescription = prescription, onEdit = onEdit)
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

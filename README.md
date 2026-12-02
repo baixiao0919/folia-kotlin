@@ -22,9 +22,10 @@ Folia 风格的安卓原生音乐播放器。当前进度：**基础可用 + 调
 | 音频设备切换（接入/拔出蓝牙、耳机） | ✅ `ErrorDisconnected` 走边沿事件，上层重建输出流并恢复进度/状态，不再"播放中却无声" |
 | C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 主机 57 项单测（1 例 M4A 依赖 FFmpeg 解码库，本机缺失时跳过） |
 | 调音配方单一真源 | ✅ proto3 编解码（`engine/proto/prescription.proto`），Kotlin 编码 / C++ 解码同一份字节，`PeqBand.q` 不再丢失 |
-| 调音双层视图 | ✅ 简单层（直通/预设/低音/高音/交叉/宽度/前级）+ 高级层（PEQ 逐段）；共享一份 `Prescription`，切换不丢参数 |
+| 调音双层视图 | ✅ 简单层（直通/预设/低音/高音/交叉/宽度/前级）+ 高级层（PEQ 逐段 + Canvas 图形 EQ 拖节点）；共享一份 `Prescription`，切换不丢参数 |
 | 阶段 3 调音模块 | ✅ 音调（低频/高频 shelf）+ 交叉馈送两个新 DSP 模块，注册表按信号链顺序接入；5 个出厂预设 |
-| 调音状态一致性 | ✅ 23 项 domain 单测 + 3 项 Kotlin codec 契约测试：夹取、段数上限、直通联动、预设套用、拖动合并落盘、跨视图同值 |
+| 图形 EQ 曲线 | ✅ Canvas 绘制频率响应，与引擎 biquad 同公式（`EqResponse`），拖节点原子改频率/增益；11 项曲线单测 |
+| 调音状态一致性 | ✅ 34 项 domain 单测 + 3 项 Kotlin codec 契约测试：夹取、段数上限、直通联动、预设套用、拖动合并落盘、跨视图同值、频响正确性 |
 | 命令 / 事件通道 | ✅ 配方按二进制原子生效；事件按 `(type, arg, value)` 原样过桥，不截断 64 位 payload |
 | APK 构建（arm64-v8a + armeabi-v7a） | ✅ 本机实测 BUILD SUCCESSFUL，JNI 符号已核对 |
 | 真机运行 | ⬜ 本环境无 KVM/真机，**必须你来验**（见"验证状态"） |
@@ -87,7 +88,7 @@ cmake -S engine -B engine/build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build engine/build-host
 ./engine/build-host/tests/folia_tests        # 57 case(s)，1 例依赖 FFmpeg 解码库
 
-./gradlew :domain:test                       # 23 case(s)：调音 reducer / 会话契约
+./gradlew :domain:test                       # 34 case(s)：调音 reducer / 会话契约 / 图形 EQ 频响
 ./gradlew :engine:test                       # 3 case(s)：Kotlin protobuf 编码字段号契约
 ```
 
@@ -154,5 +155,5 @@ JNI 导出 20 个符号，与 Kotlin external 声明逐一对齐
 | 1 收尾 | ✅ `Prescription` 走 protobuf 单一线格式；事件按 `(type,arg,value)` 保真过桥。⬜ 接入 Djinni 代码生成（需工具链）替换手写 JNI |
 | 2 | ✅ 双层调音 UI：简单层/高级层共享同一份 `Prescription`，`ToneReducer` 纯函数裁决，`ToneSession` 统一落盘/下发 |
 | 3 | ✅ 5 个出厂预设、Bass/Treble（shelf）、Crossfeed（一阶低通交叉），3 个新模块按注册表接入 |
-| 4 | PEQ 全参量图形 UI、A/B 盲听、配方导入导出（protobuf） |
+| 4 | ✅ PEQ 图形 EQ（Canvas 频响曲线 + 拖节点，曲线与引擎 biquad 同公式）；⬜ A/B 盲听、配方导入导出（protobuf） |
 | 5 | `engine/src/main/cpp/render/`（Vulkan/MSDF），`PlayerScreen` 换成 SurfaceView 舞台 |
