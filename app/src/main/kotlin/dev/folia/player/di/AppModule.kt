@@ -8,11 +8,13 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.folia.data.DataStorePresetRepository
+import dev.folia.data.DataStoreThemeRepository
 import dev.folia.data.MediaStoreMusicLibrary
 import dev.folia.domain.model.Track
 import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.PlayerController
 import dev.folia.domain.repository.PresetRepository
+import dev.folia.domain.repository.ThemeRepository
 import dev.folia.domain.tone.ToneController
 import dev.folia.domain.tone.ToneSession
 import dev.folia.engine.EnginePlayer
@@ -47,6 +49,11 @@ object AppModule {
     @Singleton
     fun provideMusicLibrary(@ApplicationContext context: Context): MusicLibrary =
         MediaStoreMusicLibrary(context)
+
+    @Provides
+    @Singleton
+    fun provideThemeRepository(@ApplicationContext context: Context): ThemeRepository =
+        DataStoreThemeRepository(context)
 
     /**
      * 调音会话是"一份状态、两个视图"的唯一持有者。

@@ -63,6 +63,7 @@ import dev.folia.domain.model.Track
 fun PlayerScreen(
     viewModel: PlayerViewModel = hiltViewModel(),
     onOpenTone: () -> Unit = {},
+    onBack: () -> Unit = {},
 ) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
@@ -89,6 +90,7 @@ fun PlayerScreen(
                 scanning = scanning,
                 onOpenTone = onOpenTone,
                 onShowLog = { logText = viewModel.diagnostics() },
+                onBack = onBack,
             )
 
             Box(modifier = Modifier.weight(1f)) {
@@ -131,6 +133,7 @@ private fun Header(
     scanning: Boolean,
     onOpenTone: () -> Unit,
     onShowLog: () -> Unit,
+    onBack: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
@@ -152,6 +155,7 @@ private fun Header(
             )
         }
         // 出问题时第一件事是取证：入口放在最显眼的地方，且不依赖 adb
+        TextButton(onClick = onBack) { Text("曲库") }
         TextButton(onClick = onOpenTone) { Text("调音") }
         TextButton(onClick = onShowLog) { Text("日志") }
     }

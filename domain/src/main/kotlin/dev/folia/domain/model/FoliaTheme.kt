@@ -1,0 +1,67 @@
+package dev.folia.domain.model
+
+/**
+ * Folia 主题：数据驱动，一套渲染引擎配多份数据（对应上游 8E.2 的设计）。
+ *
+ * 每份主题只是一组 ARGB 颜色 + 元数据，不含任何行为代码。
+ * 新增主题 = 加一份数据，不改渲染逻辑——这是"单一真源、防耦合"的关键。
+ *
+ * 颜色取值来自上游 sonnet 的 baseThemes.ts（午夜墨染 / 日光素白）与
+ * Grid3D 的半透明层设计，保证复刻风格一致。
+ */
+data class FoliaTheme(
+    val id: String,
+    val name: String,
+    val isDark: Boolean,
+    val background: Long,      // 页面底色（主题舞台底色）
+    val surface: Long,         // 卡片 / 面板表面
+    val surfaceVariant: Long,  // 次级表面（导航 pill、输入框）
+    val primary: Long,         // 主文字 / 主色
+    val onSurface: Long,       // 表面上的文字
+    val accent: Long,          // 强调色（选中态、progress、悬浮按钮）
+    val outline: Long,         // 描边 / 分割线
+) {
+    companion object {
+        /** 午夜墨染：对齐 sonnet DEFAULT_THEME（zinc-950 底 / zinc-100 字）。 */
+        val MIDNIGHT = FoliaTheme(
+            id = "midnight",
+            name = "午夜墨染",
+            isDark = true,
+            background = 0xFF09090B,
+            surface = 0xFF18181B,
+            surfaceVariant = 0x1AFFFFFF,
+            primary = 0xFFF4F4F5,
+            onSurface = 0xFFF4F4F5,
+            accent = 0xFF7FA6FF,
+            outline = 0x14FFFFFF,
+        )
+
+        /** 日光素白：对齐 sonnet DAYLIGHT_THEME（stone-100 底 / orange-600 强调）。 */
+        val DAYLIGHT = FoliaTheme(
+            id = "daylight",
+            name = "日光素白",
+            isDark = false,
+            background = 0xFFF5F5F4,
+            surface = 0xFFFFFFFF,
+            surfaceVariant = 0x0D000000,
+            primary = 0xFF1C1917,
+            onSurface = 0xFF1C1917,
+            accent = 0xFFEA580C,
+            outline = 0x14000000,
+        )
+
+        /** 全部内置主题——UI 主题选择器从这里遍历，单一真源。 */
+        val ALL = listOf(MIDNIGHT, DAYLIGHT)
+
+        fun byId(id: String): FoliaTheme = ALL.firstOrNull { it.id == id } ?: MIDNIGHT
+    }
+}
+
+/** 主题模式：跟随系统 / 强制深色 / 强制浅色。 */
+enum class ThemeMode {
+    SYSTEM, DARK, LIGHT;
+
+    companion object {
+        fun fromId(id: String): ThemeMode = entries.firstOrNull { it.name == id } ?: SYSTEM
+    }
+}
