@@ -1,0 +1,143 @@
+# folia-native
+
+Folia 风格的安卓原生音乐播放器。当前进度：**基础可用** —— 能扫描本地音乐、按队列播放、切歌、拖进度、后台播放，
+底层（时钟 / 解码 / DSP / 线程模型 / 模块边界）按"以后还要改十年"的标准铺好了。
+
+- 报告 §5 全局不变量 → 逐条落到代码（见下表）
+- 报告 §8F 技术栈 → Kotlin/Compose 壳 + C++20 引擎 + CMake + Oboe（Maven prefab）+ Djinni/protobuf
+- 报告 §8C 透明性 → 结构性旁路，逐样本验证
+- 报告 §8E 维护成本 → 注册表单一真源，加格式 / 加模块只改一行
+
+## 现在能跑什么
+
+| 能力 | 状态 |
+| --- | --- |
+| 本地曲库（MediaStore 扫描 + 权限处理） | ✅ 实现 |
+| 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 | ✅ 实现（队列在引擎侧，不在 UI 侧） |
+| 真实解码：WAV / FLAC / MP3 | ✅ dr_libs，**36 项单测含真解码** |
+| 真实解码：AAC / M4A / OGG / OPUS / AMR | ✅ MediaCodec（NDK 系统解码器，编译通过、未真机验证） |
+| 桌面兜底解码：WMA / APE 等 | ✅ 可选 FFmpeg（`pkg-config` 找到即启用） |
+| 后台播放 + 通知栏 + 锁屏 + 耳机线控 | ✅ MediaSession + 前台服务 + 音频焦点 |
+| C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 36 项单测通过（`-Werror` 无警告） |
+| APK 构建（arm64-v8a + armeabi-v7a） | ✅ 本机实测 BUILD SUCCESSFUL，JNI 符号已核对 |
+| 真机运行 | ⬜ 本环境无 KVM/真机，**必须你来验**（见"验证状态"） |
+| Vulkan 舞台 / MSDF 歌词 / 封面 | ⬜ 阶段 5 |
+
+## 分层与依赖方向
+
+```
+app/        Compose 壳、Hilt 组装点、前台服务、MediaSession   ← 唯一知道具体实现是谁的模块
+  ├── domain/   纯 Kotlin：模型 + 契约（import android.* 会编译失败）
+  ├── data/     MediaStore 曲库 + DataStore 配方存储
+  └── engine/   JNI 实现 PlayerController + CMake/C++20 引擎
+```
+
+引擎内部依赖只能单向：`rt / model ← dsp ← core ← bridge`，`decode` 只经 `audio_source.h` 向上暴露。
+
+```
+engine/src/main/cpp/
+├── rt/        realtime.h（FTZ/DAZ）、spsc_ring.h、float_ring.h、triple_buffer.h、audio_clock.h
+├── model/     prescription.h/.cc（配方：可平凡拷贝、带夹取）
+├── dsp/       module.h / registry.cc（单一真源）/ chain.cc / biquad / modules/{gain,peq,width}
+├── decode/    audio_source.h（音源契约）
+│              decoder.h + decoder_registry.cc（格式探测与注册）
+│              file_source.cc（交织→planar、声道映射）
+│              decoders/{dr_libs,mediacodec,ffmpeg}_decoder.cc
+├── sink/      audio_sink.h、null_sink.h（主机）、oboe_sink.cc（Android）
+├── core/      player_core（状态机+渲染）、audio_pump（解码线程 + 环形缓冲）
+├── lyric/     lrc.cc（解析 + 二分定位）
+├── bridge/    engine_facade（薄壳）、jni_entry.cc（临时 JNI，等 Djinni 生成后删）
+└── third_party/dr_libs（单文件解码库）
+```
+
+## 四个关键决定（都是"以后会感谢现在"的那种）
+
+1. **解码入口是 fd，不是路径。** Android 的 `content://` 没有路径，分区存储下路径随时失效。
+   Kotlin 用 `ContentResolver.openFileDescriptor` → `detachFd()`，C++ 内部 `dup()` + `lseek(0)`。
+   （`dup` 共享文件偏移量：不重置就会让"依次尝试多个解码器"的探测流程互相踩到，这个坑已经踩过并修了。）
+
+2. **采样率属于输出流，不属于文件。** 引擎不做重采样（劣质 SRC 比不做更糟）。
+   换曲时采样率变了，Kotlin 侧就 stop → start 重开输出流；同采样率换曲不重启，避免断顿和爆音。
+
+3. **控制调用全部串行。** C++ 的控制接口不是线程安全的，所以 `EnginePlayer` 用一条命令通道 +
+   单消费者协程，而不是到处加锁；音频线程只碰原子量与音源槽。
+
+4. **解码不在音频回调里。** `AudioPump` 在自己的线程上做"seek → 解码 → 交织 → 写环形缓冲"，
+   音频回调只做一次 `memcpy` 式的 `pull()`。MediaCodec 单次出帧可能耗到毫秒级，放在回调里必然爆音；
+   这条是"能播 m4a"的前提。缓冲欠载只记 `xruns`，不会误判成曲终（曲终要同时满足"源已读完 + 缓冲已空"）。
+
+## 构建与验证
+
+主机（不需要 NDK / Android，本机已实测）：
+
+```bash
+cmake -S engine -B engine/build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build engine/build-host
+./engine/build-host/tests/folia_tests        # 36 case(s), 0 failed
+```
+
+解码测试用 ffmpeg 现场生成 FLAC/MP3/M4A 素材（不把二进制塞进仓库）；没有 ffmpeg 时只跑自造 WAV 的用例。
+
+Android（NDK 27 + SDK 35，Oboe 走 Maven prefab，不需要 vcpkg）：
+
+```bash
+echo "sdk.dir=/path/to/android-sdk" > local.properties
+./gradlew :app:assembleDebug
+```
+
+本机实测结果：
+
+```
+BUILD SUCCESSFUL
+app-debug.apk 13 MB
+lib/{arm64-v8a,armeabi-v7a}/libfolia.so  +  liboboe.so
+JNI 导出 18 个符号，与 Kotlin external 声明逐一对齐
+```
+
+## 验证状态（说清楚边界）
+
+- **已实证**：C++ 引擎与解码在 hosts 上真编译、真跑、真解码（含 seek、EOF、单声道映射、字节级比对）。
+- **已实证**：APK 能完整构建，native 库打进两个 ABI，JNI 符号与 Kotlin 声明一致。
+- **未实证**：真机运行。本环境无 KVM、无设备，MediaCodec 解码路径、Oboe 输出、通知与音频焦点
+  都只做到"编译正确 + 逻辑自洽"。**请在你机器上跑一遍再决定是否合入上游。**
+
+## 实时路径（这条路径上不允许出现的东西）
+
+```
+音频回调：pull(ring) → DSP 链 → 音量 → 返回
+            ↑ 无锁、无分配、无系统调用、无日志、无 JNI
+解码线程：source->read() → 交织 → ring.write()
+            ↑ 可以有 IO、可以有 MediaCodec、可以睡
+```
+
+`render()` 里只允许原子读写和内存拷贝。任何"顺手加的"功能（打日志、查数据库、通知 UI）
+都必须放到控制线程或事件队列里——这条纪律写在这里，是为了以后 review 时有个明确的标准。
+
+## 加东西的正确姿势
+
+**加一种音频格式**：在 `decode/decoders/` 新建一个实现 `Decoder` 的文件，在 `decoder_registry.cc`
+的表里加一行（必要时在 CMake 里加源文件）。`core` / `bridge` / Kotlin 全部零改动。
+
+**加一个 DSP 模块**：新建 `dsp/modules/xxx.cc` 实现 `Module` + `configure` + `is_neutral`，
+在 `dsp/registry.cc` 加一行。链顺序、旁路、延迟求和、单测目标都由注册表派生。
+
+**加一个调音字段**：先在 `model/prescription.h` 加带中性默认值的字段，再在模块里映射。
+默认值必须能被 `is_neutral` 判成"不存在"，否则会悄悄染色。
+
+## 已知边界（不假装做到）
+
+- 不做重采样：44.1k/48k 混合歌单会各开一次输出流（有几十毫秒切换间隙）。
+- 5.1/7.1 只取前两路，没有下混矩阵。
+- AAC 末尾按帧对齐，可能多出几十毫秒静音（无 gapless 元数据）。
+- 没有封面、没有歌词上屏、没有 DSP 界面（阶段 2–5）。
+- 曲库只扫 MediaStore，不支持 SAF 目录 / 网络流（`MusicLibrary` 契约已留好）。
+
+## 下一步（对应报告 §9）
+
+| 阶段 | 落点 |
+| --- | --- |
+| 1 收尾 | `Event` 扩成命令/事件总线；Djinni 生成代码替换手写 JNI |
+| 2 | 双层调音 UI（简单层/高级层共用同一份 `Prescription`） |
+| 3 | 预设、Bass/Treble（`biquad` shelf 已就绪）、Crossfeed（新模块 + 一行注册） |
+| 4 | PEQ 全参量 UI、A/B 盲听、配方导入导出（protobuf） |
+| 5 | `engine/src/main/cpp/render/`（Vulkan/MSDF），`PlayerScreen` 换成 SurfaceView 舞台 |

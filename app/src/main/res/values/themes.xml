@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 框架主题足够：真正的视觉在 Compose / Vulkan 舞台里，不在 XML 主题里 -->
+    <style name="Theme.Folia" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0B0D12</item>
+        <item name="android:navigationBarColor">#FF0B0D12</item>
+        <item name="android:statusBarColor">#FF0B0D12</item>
+    </style>
+</resources>

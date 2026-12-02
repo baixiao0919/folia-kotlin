@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package folia.model;
+
+option java_package = "dev.folia.engine.proto";
+option java_outer_classname = "PrescriptionProto";
+
+// 调音配方的单一数据模型（8E.4）：Kotlin 侧 Room/DataStore 存这份，C++ 侧解析同一份。
+// 只增不改：新字段一律带中性默认值，旧版本读取时自动取默认值（向前兼容）。
+
+// 与 C++ model::FilterType 数值一一对应（含 0），转换不需要查表
+enum FilterType {
+  PEAK = 0;
+  LOW_SHELF = 1;
+  HIGH_SHELF = 2;
+  LOW_PASS = 3;
+  HIGH_PASS = 4;
+}
+
+message PeqBand {
+  FilterType type = 1;
+  bool enabled = 2;
+  float freq_hz = 3;
+  float gain_db = 4;
+  float q = 5;
+}
+
+message Prescription {
+  uint32 schema_version = 1;
+
+  // 原声直通：整链不参与
+  bool passthrough = 2;
+
+  float replay_gain_db = 3;
+  float preamp_db = 4;
+  repeated PeqBand peq = 5;
+
+  // 立体声宽度，1.0 为中性
+  float width = 6;
+
+  // 预留：crossfeed / 空间强度 / 音调 / 响度 / 矩阵 / 限幅
+  // 新增时在此续号，不要复用已废弃字段号。
+}

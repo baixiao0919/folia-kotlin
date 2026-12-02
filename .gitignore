@@ -1,0 +1,20 @@
+# Android / Gradle
+*.iml
+.gradle/
+.kotlin/
+local.properties
+.idea/
+build/
+captures/
+.externalNativeBuild/
+
+# CMake / 本地构建
+engine/build-host/
+engine/build-werror/
+build-host/
+cmake-build-*/
+.cxx/
+dist/
+
+# 系统
+.DS_Store
