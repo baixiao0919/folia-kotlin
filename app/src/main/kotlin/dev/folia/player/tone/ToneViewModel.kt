@@ -3,6 +3,7 @@ package dev.folia.player.tone
 import androidx.lifecycle.ViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.folia.domain.model.Prescription
+import dev.folia.domain.model.SchemeLibrary
 import dev.folia.domain.model.ToneEdit
 import dev.folia.domain.tone.ToneController
 import kotlinx.coroutines.flow.StateFlow
@@ -18,8 +19,17 @@ class ToneViewModel @Inject constructor(
 ) : ViewModel() {
 
     val state: StateFlow<Prescription> = tone.state
+    val schemes: StateFlow<SchemeLibrary> = tone.schemes
 
     fun dispatch(edit: ToneEdit) = tone.dispatch(edit)
 
     fun reset() = tone.reset()
+
+    fun selectScheme(id: String) = tone.selectScheme(id)
+
+    fun createScheme(name: String) = tone.createScheme(name)
+
+    fun deleteScheme(id: String) = tone.deleteScheme(id)
+
+    fun renameScheme(id: String, name: String) = tone.renameScheme(id, name)
 }
