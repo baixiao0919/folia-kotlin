@@ -137,11 +137,24 @@ class OboeSink final : public AudioSink, public oboe::AudioStreamDataCallback,
     return oboe::DataCallbackResult::Continue;
   }
 
-  // 返回 true：允许 Oboe 在设备切换（拔耳机/切蓝牙）后自动重建流
+  void set_disconnect_listener(DisconnectFn fn, void* user) noexcept override {
+    disconnect_ = fn;
+    disconnect_user_ = user;
+  }
+
+  // 设备切换（接入/拔出蓝牙、耳机）会让当前流收到 ErrorDisconnected。
+  // Oboe 的自动重建在"先断旧设备、再连新设备"场景下不可靠：真机日志里流断后
+  // 回调再也不来。这里显式通知上层重建，并返回 false 避免两条重建路径竞争。
   bool onError(oboe::AudioStream*, oboe::Result error) override {
     FLOG_E("sink error: %s (%d)", oboe::convertToText(error), static_cast<int>(error));
     last_result_ = static_cast<int>(error);
-    return true;
+    if (error == oboe::Result::ErrorDisconnected) {
+      FLOG_W("sink error: output disconnected, requesting upper-layer reopen");
+      // 只发通知，绝不在此回调线程 open/close —— 那会与 Oboe 自身的清理竞态。
+      if (disconnect_ != nullptr) disconnect_(disconnect_user_, static_cast<int>(error));
+      return false;
+    }
+    return true;  // 其它错误仍交给 Oboe 按默认策略处理
   }
 
  private:
@@ -190,6 +203,9 @@ class OboeSink final : public AudioSink, public oboe::AudioStreamDataCallback,
   std::vector<float*> pointers_;
   oboe::Result last_error_{oboe::Result::OK};
   int last_result_{0};
+  // open() 之前由控制线程设置，start() 之后只读；与 render_/user_ 同一生命周期约定。
+  DisconnectFn disconnect_{nullptr};
+  void* disconnect_user_{nullptr};
 };
 
 }  // namespace

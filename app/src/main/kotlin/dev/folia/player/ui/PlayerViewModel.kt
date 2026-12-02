@@ -4,28 +4,25 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.folia.domain.model.PlaybackSnapshot
-import dev.folia.domain.model.PlaybackStatus
-import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.Track
 import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.PlayerController
-import dev.folia.domain.repository.PresetRepository
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
  * 单向数据流：UI 发意图 → ViewModel 改存储/引擎 → 新状态回流。
  * 这里没有任何 Android 视图类型，也没有任何引擎类型——两端都只认 domain 契约。
+ *
+ * 调音不在这里：它由独立的 ToneSession/ToneViewModel 拥有。
+ * 一个 ViewModel 只管一件事，界面才不会长成"什么都往这里塞"的泥球。
  */
 @HiltViewModel
 class PlayerViewModel @Inject constructor(
     private val player: PlayerController,
-    private val presets: PresetRepository,
     private val library: MusicLibrary,
 ) : ViewModel() {
 
@@ -40,19 +37,6 @@ class PlayerViewModel @Inject constructor(
     /** 音量是"设备当前值"，不进配方：配方描述音色，不描述听音环境。 */
     private val _volume = MutableStateFlow(1.0f)
     val volume: StateFlow<Float> = _volume.asStateFlow()
-
-    /** 配方的唯一来源是存储；UI 只读它的投影。 */
-    val prescription: StateFlow<Prescription> = presets.prescription.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = Prescription(),
-    )
-
-    init {
-        viewModelScope.launch {
-            presets.prescription.collect { player.apply(it) }
-        }
-    }
 
     /** 读媒体库。没有权限时 query 会抛 SecurityException，这里吞掉并保持空列表。 */
     fun refreshLibrary() {
@@ -81,11 +65,6 @@ class PlayerViewModel @Inject constructor(
     fun setVolume(value: Float) {
         _volume.value = value.coerceIn(0f, 1f)
         player.setVolume(_volume.value)
-    }
-
-    /** 简单层：一个滑块，写回同一份配方（高级层读到的是同一个 width）。 */
-    fun setWidthPercent(percent: Int) {
-        viewModelScope.launch { presets.save(prescription.value.withWidthPercent(percent)) }
     }
 
     /**

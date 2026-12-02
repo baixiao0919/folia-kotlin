@@ -1,0 +1,113 @@
+package dev.folia.domain.tone
+
+import dev.folia.domain.model.FilterType
+import dev.folia.domain.model.PeqBand
+import dev.folia.domain.model.Prescription
+import dev.folia.domain.model.ToneEdit
+
+/**
+ * 纯函数 reducer：`(当前配方, 编辑意图) -> 新配方`。
+ *
+ * 它没有协程、没有 Android、没有引擎依赖，因此可以逐条单测——
+ * "跨视图切换不丢参数 / 状态一致" 的验收就落在这里，而不是靠人工点界面。
+ *
+ * 唯一的副作用约定：除 [ToneEdit.SetPassthrough] 外，任何真正改变参数的编辑都会
+ * 自动解除直通（用户动滑块即表示"想听处理后的声音"）。空操作不算改变，不会解直通。
+ */
+object ToneReducer {
+
+    fun reduce(current: Prescription, edit: ToneEdit): Prescription = when (edit) {
+        is ToneEdit.SetPassthrough ->
+            current.copy(passthrough = edit.enabled)
+
+        is ToneEdit.SetWidthPercent -> tuning(
+            current,
+            current.withWidthPercent(edit.percent.coerceIn(ToneLimits.WIDTH_PERCENT)),
+        )
+
+        is ToneEdit.SetPreampDb -> tuning(
+            current,
+            current.copy(preampDb = clampFinite(edit.db, ToneLimits.PREAMP_DB, 0f)),
+        )
+
+        is ToneEdit.SetReplayGainDb -> tuning(
+            current,
+            current.copy(replayGainDb = clampFinite(edit.db, ToneLimits.REPLAY_GAIN_DB, 0f)),
+        )
+
+        is ToneEdit.SetBandEnabled -> tuning(
+            current,
+            current.updateBand(edit.index) { it.copy(enabled = edit.enabled) },
+        )
+
+        is ToneEdit.SetBandType -> tuning(
+            current,
+            current.updateBand(edit.index) { it.copy(type = edit.type) },
+        )
+
+        is ToneEdit.SetBandFrequency -> tuning(
+            current,
+            current.updateBand(edit.index) {
+                it.copy(freqHz = clampFinite(edit.hz, ToneLimits.BAND_FREQ_HZ, 1000f))
+            },
+        )
+
+        is ToneEdit.SetBandGain -> tuning(
+            current,
+            current.updateBand(edit.index) {
+                it.copy(gainDb = clampFinite(edit.db, ToneLimits.BAND_GAIN_DB, 0f))
+            },
+        )
+
+        is ToneEdit.SetBandQ -> tuning(
+            current,
+            current.updateBand(edit.index) {
+                it.copy(q = clampFinite(edit.q, ToneLimits.BAND_Q, 0.707f))
+            },
+        )
+
+        is ToneEdit.AddBand -> when {
+            current.peq.size >= ToneLimits.MAX_PEQ_BANDS -> current
+            else -> tuning(
+                current,
+                current.copy(
+                    // 新高段默认启用：用户加段就是为了调它；
+                    // gain 为 0 的 PEAK 在引擎里仍判为中性，不会偷偷染色。
+                    peq = current.peq + PeqBand(type = edit.type, enabled = true),
+                ),
+            )
+        }
+
+        is ToneEdit.RemoveBand -> when (edit.index) {
+            !in current.peq.indices -> current
+            else -> tuning(
+                current,
+                current.copy(peq = current.peq.filterIndexed { index, _ -> index != edit.index }),
+            )
+        }
+
+        ToneEdit.Reset -> if (current == Prescription()) current else Prescription()
+    }
+
+    /** 真正改了参数就顺手解除直通；没改（空操作）则原样返回，避免误关直通。 */
+    private fun tuning(current: Prescription, candidate: Prescription): Prescription {
+        if (candidate == current) return current
+        return if (candidate.passthrough) candidate.copy(passthrough = false) else candidate
+    }
+
+    private inline fun Prescription.updateBand(
+        index: Int,
+        transform: (PeqBand) -> PeqBand,
+    ): Prescription {
+        if (index !in peq.indices) return this
+        val bands = peq.toMutableList()
+        bands[index] = transform(bands[index])
+        return copy(peq = bands)
+    }
+
+    private fun clampFinite(
+        value: Float,
+        range: ClosedFloatingPointRange<Float>,
+        fallback: Float,
+    ): Float = if (!value.isFinite()) fallback else value.coerceIn(range.start, range.endInclusive)
+}

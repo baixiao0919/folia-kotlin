@@ -45,6 +45,8 @@ bool PlayerCore::open_sink(std::unique_ptr<sink::AudioSink> sink,
 
   prepare(config.sample_rate, config.channels);
   sink_ = std::move(sink);
+  // 先挂断连通知再 open：设备切换导致的断开也要能被上层看到。
+  sink_->set_disconnect_listener(&PlayerCore::sink_disconnect_thunk, this);
   if (!sink_->open(config, &PlayerCore::render_thunk, this)) {
     last_sink_error_.store(sink_->last_result(), std::memory_order_release);
     FLOG_E("core.open_sink: sink.open failed err=%d", last_sink_error_.load());
@@ -187,35 +189,53 @@ void PlayerCore::render(float* const* channels, int frames) noexcept {
     return;  // "未装载/未播放"不是断流
   }
 
+  // 门控只在本块开头读一次：seek 落地会在回调中途把 priming 从 true 翻成 false，
+  // 两次读取可能不一致。用同一快照决定"时钟是否推进/是否记欠载"，避免位置漂移。
+  const bool priming = pump_.priming();
+
   const int got = pump_.pull(channels, frames);
   if (got < frames) silence_from(channels, got, frames, channel_count_);
 
   if (sampling) {
-    FLOG_D("render #%d frames=%d got=%d buffered=%d eof=%d", tick, frames, got,
-           pump_.buffered_frames(), pump_.exhausted() ? 1 : 0);
+    FLOG_D("render #%d frames=%d got=%d buffered=%d eof=%d priming=%d", tick, frames, got,
+           pump_.buffered_frames(), pump_.exhausted() ? 1 : 0, priming ? 1 : 0);
   }
 
   if (got <= 0) {
     if (pump_.exhausted()) {  // 真放完了
       FLOG_I("render: track ended (tick=%d)", tick);
       if (state_.exchange(State::kEnded, std::memory_order_acq_rel) == State::kPlaying) {
+        // 状态机闭环：曲终必须联动停泵，否则解码线程会在 at_end 后反复空读。
+        // set_running 只做原子写 + notify，非阻塞，可在音频回调里调用。
+        // 重播/换曲时 play() 会重新 set_running(true) 唤醒它（见 play / openIndex）。
+        pump_.set_running(false);
         emit_audio(Event{Event::Type::kTrackEnded, static_cast<std::uint8_t>(State::kEnded), 0});
       }
       return;
     }
-    // 回调在跑、却一直拉不到数据：这正是"没声音"的现场。
+    // seek/换源后的重填期：解码线程正定位或等第一块新数据，这段静音是预期的，
+    // 不是"解码跟不上"。既不记 xrun，也不打告警，避免把诊断指标污染成假欠载。
+    if (priming) {
+      ++zero_pulls_;
+      return;
+    }
+    // 回调在跑、却一直拉不到数据：这才是真的欠载现场。
     // 只在前几次和每 200 次打一条，避免把日志刷爆。
     if (zero_pulls_ < 5 || zero_pulls_ % 200 == 0) {
       FLOG_W("render: pull=0 while playing (tick=%d buffered=%d eof=%d xruns=%llu)", tick,
              pump_.buffered_frames(), pump_.exhausted() ? 1 : 0,
              static_cast<unsigned long long>(xruns_.load()));
     }
+    const bool first_of_burst = (zero_pulls_ == 0);
     ++zero_pulls_;
-    xruns_.fetch_add(1, std::memory_order_relaxed);  // 缓冲欠载：没数据但还没到头
+    const std::uint64_t total = xruns_.fetch_add(1, std::memory_order_relaxed) + 1;  // 缓冲欠载
+    // kUnderrun 只在"进入欠载突发的第一块"发一次（边沿触发），value 带累计计数。
+    // 若每块都发，几十块的突发会灌满 64 槽事件环，把后面的 kTrackEnded 挤掉。
+    if (first_of_burst) emit_audio(Event{Event::Type::kUnderrun, 0, static_cast<std::int64_t>(total)});
     return;
   }
   zero_pulls_ = 0;
-  if (got < frames) xruns_.fetch_add(1, std::memory_order_relaxed);
+  if (got < frames && !priming) xruns_.fetch_add(1, std::memory_order_relaxed);
 
   const dsp::Block block{channels, channel_count_, frames};
   chain_.process(block);
@@ -227,7 +247,20 @@ void PlayerCore::render(float* const* channels, int frames) noexcept {
       for (int i = 0; i < frames; ++i) samples[i] *= volume;
     }
   }
-  position_frames_.fetch_add(static_cast<std::uint64_t>(got), std::memory_order_relaxed);
+  // 门控期间播的是 seek 前的旧缓冲，时钟已在 seek_micros 里跳到目标位置，
+  // 这里若再推进就会把位置越推越远（拖到 84s 却显示 85s）。冻结到新数据接上为止。
+  if (!priming) position_frames_.fetch_add(static_cast<std::uint64_t>(got), std::memory_order_relaxed);
+}
+
+void PlayerCore::sink_disconnect_thunk(void* user, int error) noexcept {
+  static_cast<PlayerCore*>(user)->on_sink_disconnect(error);
+}
+
+void PlayerCore::on_sink_disconnect(int error) noexcept {
+  FLOG_E("core: output sink disconnected err=%d", error);
+  last_sink_error_.store(error, std::memory_order_release);
+  // 音频线程是本事件环的唯一生产者；这里只投递，绝不在回调线程重建输出流。
+  emit_audio(Event{Event::Type::kSinkDisconnected, 0, static_cast<std::int64_t>(error)});
 }
 
 void PlayerCore::emit_control(Event event) noexcept { control_events_.push(event); }

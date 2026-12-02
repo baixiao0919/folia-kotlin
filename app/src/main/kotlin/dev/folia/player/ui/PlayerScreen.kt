@@ -60,7 +60,10 @@ import dev.folia.domain.model.Track
  * 视觉层（Vulkan 舞台/MSDF 歌词）在阶段 5 替换本文件即可，不动其他任何模块。
  */
 @Composable
-fun PlayerScreen(viewModel: PlayerViewModel = hiltViewModel()) {
+fun PlayerScreen(
+    viewModel: PlayerViewModel = hiltViewModel(),
+    onOpenTone: () -> Unit = {},
+) {
     val snapshot by viewModel.snapshot.collectAsStateWithLifecycle()
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val scanning by viewModel.scanning.collectAsStateWithLifecycle()
@@ -84,6 +87,7 @@ fun PlayerScreen(viewModel: PlayerViewModel = hiltViewModel()) {
             Header(
                 trackCount = tracks.size,
                 scanning = scanning,
+                onOpenTone = onOpenTone,
                 onShowLog = { logText = viewModel.diagnostics() },
             )
 
@@ -122,7 +126,12 @@ fun PlayerScreen(viewModel: PlayerViewModel = hiltViewModel()) {
 }
 
 @Composable
-private fun Header(trackCount: Int, scanning: Boolean, onShowLog: () -> Unit) {
+private fun Header(
+    trackCount: Int,
+    scanning: Boolean,
+    onOpenTone: () -> Unit,
+    onShowLog: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -143,6 +152,7 @@ private fun Header(trackCount: Int, scanning: Boolean, onShowLog: () -> Unit) {
             )
         }
         // 出问题时第一件事是取证：入口放在最显眼的地方，且不依赖 adb
+        TextButton(onClick = onOpenTone) { Text("调音") }
         TextButton(onClick = onShowLog) { Text("日志") }
     }
 }

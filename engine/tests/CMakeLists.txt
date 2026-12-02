@@ -5,6 +5,7 @@ add_executable(folia_tests
   test_lyric.cc
   test_core.cc
   test_decode.cc
+  test_prescription_codec.cc
 )
 
 target_link_libraries(folia_tests PRIVATE folia_core)

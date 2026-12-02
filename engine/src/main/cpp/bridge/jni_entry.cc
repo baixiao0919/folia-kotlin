@@ -1,44 +1,27 @@
 #if defined(__ANDROID__)
 
-// 临时 JNI 入口：形状与 idl/player.djinni 一致，等 Djinni 生成代码接入后整文件删除。
+// JNI 入口：形状与 idl/player.djinni 保持一致，Djinni 生成代码可整文件替换本文件。
 // 纪律：只做类型搬运，不含任何业务判断；音频数据绝不从这里过（8F.3）。
+//
+// 两处"底层契约"在此收口：
+//   1) Prescription 一律走 protobuf 二进制（engine/proto/prescription.proto），
+//      不再逐字段手搬 —— 手搬版本曾丢掉 PeqBand.q，且与 proto 定义漂移；
+//   2) 事件按 idl 的 player_event（type/arg/value）原样回传，不再压成一个 int
+//      丢掉 value（未来的 seek 完成/错误码都要用到它）。
 
 #include <jni.h>
 
+#include <cstdint>
+#include <vector>
+
 #include "bridge/engine_facade.h"
 #include "diag/log.h"
+#include "model/prescription_codec.h"
 
 namespace {
 
 folia::bridge::EngineFacade* from_handle(jlong handle) {
   return reinterpret_cast<folia::bridge::EngineFacade*>(static_cast<intptr_t>(handle));
-}
-
-// prescription.proto 的临时扁平镜像：passthrough + 3 个标量 + 每段 4 个标量
-void fill_prescription(JNIEnv* env, jboolean passthrough, jfloat replay_gain_db, jfloat preamp_db,
-                       jfloat width, jfloatArray bands, folia::model::Prescription& out) {
-  out.passthrough = passthrough == JNI_TRUE;
-  out.replay_gain_db = replay_gain_db;
-  out.preamp_db = preamp_db;
-  out.width = width;
-
-  if (bands == nullptr) return;
-  const jsize length = env->GetArrayLength(bands);
-  const jsize per_band = 4;  // type, enabled(0/1), freq_hz, gain_db（q 暂用默认）
-  jfloat scratch[64];
-  const jsize capacity = length < 64 ? length : 64;
-  env->GetFloatArrayRegion(bands, 0, capacity, scratch);
-
-  const int bands_available = static_cast<int>(capacity / per_band);
-  out.peq_count = static_cast<std::uint8_t>(
-      bands_available < folia::model::kMaxPeqBands ? bands_available : folia::model::kMaxPeqBands);
-  for (int i = 0; i < out.peq_count; ++i) {
-    const jfloat* band = scratch + i * per_band;
-    out.peq[i].type = static_cast<folia::model::FilterType>(static_cast<int>(band[0]));
-    out.peq[i].enabled = band[1] != 0.0f;
-    out.peq[i].freq_hz = band[2];
-    out.peq[i].gain_db = band[3];
-  }
 }
 
 }  // namespace
@@ -95,12 +78,22 @@ JNIEXPORT void JNICALL Java_dev_folia_engine_NativePlayer_nativeSeek(JNIEnv*, jo
   from_handle(handle)->seek(static_cast<std::int64_t>(micros));
 }
 
-JNIEXPORT void JNICALL Java_dev_folia_engine_NativePlayer_nativeApplyPrescription(
-    JNIEnv* env, jobject, jlong handle, jboolean passthrough, jfloat replay_gain_db,
-    jfloat preamp_db, jfloat width, jfloatArray bands) {
+JNIEXPORT jboolean JNICALL Java_dev_folia_engine_NativePlayer_nativeApplyPrescription(
+    JNIEnv* env, jobject, jlong handle, jbyteArray bytes) {
+  if (bytes == nullptr) return JNI_FALSE;
+  const jsize length = env->GetArrayLength(bytes);
+  if (length <= 0) return JNI_FALSE;
+
+  std::vector<std::uint8_t> buffer(static_cast<std::size_t>(length));
+  env->GetByteArrayRegion(bytes, 0, length, reinterpret_cast<jbyte*>(buffer.data()));
+
   folia::model::Prescription prescription;
-  fill_prescription(env, passthrough, replay_gain_db, preamp_db, width, bands, prescription);
+  if (!folia::model::decode_prescription(buffer.data(), buffer.size(), prescription)) {
+    FLOG_W("jni.apply_prescription: malformed protobuf (%d bytes)", static_cast<int>(length));
+    return JNI_FALSE;
+  }
   from_handle(handle)->apply_prescription(prescription);
+  return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_folia_engine_NativePlayer_nativeLoadFd(JNIEnv* env, jobject,
@@ -139,12 +132,20 @@ JNIEXPORT void JNICALL Java_dev_folia_engine_NativePlayer_nativeSetVolume(JNIEnv
   from_handle(handle)->set_volume(gain);
 }
 
-JNIEXPORT jint JNICALL Java_dev_folia_engine_NativePlayer_nativePollEvent(JNIEnv*, jobject,
-                                                                        jlong handle) {
+// 返回 [type, arg, value] 三元组；队列空时返回 null。
+// 用 LongArray 而非打包 int：value 是 i64，packed int 会把它截断。
+JNIEXPORT jlongArray JNICALL Java_dev_folia_engine_NativePlayer_nativePollEvent(JNIEnv* env, jobject,
+                                                                              jlong handle) {
   folia::core::Event event;
-  return from_handle(handle)->poll_event(event)
-             ? static_cast<jint>(static_cast<int>(event.type) * 256 + event.arg)
-             : -1;
+  if (!from_handle(handle)->poll_event(event)) return nullptr;
+
+  const jlong values[3] = {static_cast<jlong>(static_cast<int>(event.type)),
+                           static_cast<jlong>(static_cast<int>(event.arg)),
+                           static_cast<jlong>(event.value)};
+  jlongArray array = env->NewLongArray(3);
+  if (array == nullptr) return nullptr;  // 本地内存耗尽：丢弃本帧事件，绝不崩进程
+  env->SetLongArrayRegion(array, 0, 3, values);
+  return array;
 }
 
 JNIEXPORT jint JNICALL Java_dev_folia_engine_NativePlayer_nativeState(JNIEnv*, jobject,

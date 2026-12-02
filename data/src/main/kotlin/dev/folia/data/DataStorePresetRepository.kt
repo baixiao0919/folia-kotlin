@@ -21,8 +21,8 @@ private val Context.presetDataStore: DataStore<Preferences> by preferencesDataSt
  * 阶段 0 的配方存储。
  *
  * 刻意不用注解注入：data 模块不知道 Hilt 存在，装配权留给 app。
- * PEQ 段暂以紧凑字符串落盘；等 C++ 侧接入 protobuf 后，这里换成同一份 proto 字节即可，
- * 上层（domain/UI）一行不改。
+ * 存储格式（紧凑字符串）与过桥的 protobuf 线格式解耦：前者只管本机重启恢复，
+ * 后者是 C++ 的唯一契约；将来要做跨设备配方导入再换成 proto 字节即可，上层不改。
  */
 class DataStorePresetRepository(private val context: Context) : PresetRepository {
 

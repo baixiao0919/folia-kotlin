@@ -59,6 +59,15 @@ class NullSink final : public AudioSink {
   const std::vector<float>& channel(std::size_t index) const { return storage_.at(index); }
   int frames_per_burst() const noexcept { return config_.frames_per_burst; }
 
+  // ---- 测试驱动：模拟设备切换断连 ----
+  void set_disconnect_listener(DisconnectFn fn, void* user) noexcept override {
+    disconnect_ = fn;
+    disconnect_user_ = user;
+  }
+  void fire_disconnect(int error) noexcept {
+    if (disconnect_ != nullptr) disconnect_(disconnect_user_, error);
+  }
+
  private:
   SinkConfig config_{};
   RenderFn render_{nullptr};
@@ -68,6 +77,8 @@ class NullSink final : public AudioSink {
   std::uint64_t frames_played_{0};
   bool running_{false};
   OutputRoute route_{OutputRoute::kUnknown};
+  DisconnectFn disconnect_{nullptr};
+  void* disconnect_user_{nullptr};
 };
 
 }  // namespace folia::sink

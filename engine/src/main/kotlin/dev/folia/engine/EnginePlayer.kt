@@ -124,7 +124,9 @@ class EnginePlayer(
         post { native.setVolume(applied) }
     }
 
-    override fun apply(prescription: Prescription) = post { native.apply(prescription) }
+    override fun apply(prescription: Prescription) = post {
+        if (!native.apply(prescription)) Log.w(TAG, "引擎拒绝了这份调音配方（字节损坏或未就绪）")
+    }
 
     override fun dumpDiagnostics(): String = native.dumpLog()
 
@@ -234,6 +236,33 @@ class EnginePlayer(
         }
     }
 
+    /**
+     * 输出流被系统切换设备时断开（接入/拔出蓝牙、耳机）。Oboe 的自动重建在
+     * "先断旧设备、再连新设备"场景下不可靠，因此走既有的输出管理路径自行重建。
+     * 本方法运行在串行命令通道里，与 play/pause 同一上下文，不与其它 native 调用并发。
+     */
+    private fun onSinkDisconnected(errCode: Int, errValue: Long) {
+        if (index < 0) return
+        val wasPlaying = native.state == STATE_PLAYING ||
+            _snapshot.value.status == PlaybackStatus.PLAYING
+        // positionMicros 由引擎渲染位置驱动，断连后不再推进，正是断连瞬间的进度
+        val resumePosMs = (native.positionMicros / 1000L).coerceAtLeast(0L)
+        Log.w(TAG, "output disconnected (err=$errCode/$errValue), reopening: " +
+            "wasPlaying=$wasPlaying pos=${resumePosMs}ms")
+
+        // 强制重建：即便采样率没变也必须重开。ensureOutput 里
+        // "running && rate 相同 → 直接返回" 的短路，正是底层流已断却不再重开、导致失声的根因。
+        running = false
+        if (!ensureOutput(currentSourceRate())) {
+            Log.e(TAG, "failed to reopen output after device switch")
+            return  // ensureOutput 已把 ERROR 与原因写进快照
+        }
+        // open_sink 里的 prepare 会把位置清零，显式 seek 回断连前的进度
+        if (resumePosMs > 0L) seekToInternal(resumePosMs)
+        if (wasPlaying) native.play() else native.pause()
+        _snapshot.update { it.copy(message = "") }
+    }
+
     // ---- 状态推送 ------------------------------------------------------------
 
     private suspend fun pollLoop() {
@@ -282,9 +311,15 @@ class EnginePlayer(
 
     private fun drainEvents() {
         while (true) {
-            val packed = native.pollEvent()
-            if (packed < 0) return
-            if (packed / EVENT_STRIDE == EVENT_TRACK_ENDED) post { onTrackEnded() }
+            val event = native.pollEvent() ?: return
+            when (event.type) {
+                // 曲终是唯一会改变队列位置的离散事件；状态/欠载/错误已由轮询快照覆盖，
+                // 这里留出分支是为了"事件类型即协议"，新增类型不会被无声吞掉。
+                EVENT_TRACK_ENDED -> post { onTrackEnded() }
+                EVENT_SINK_DISCONNECTED -> post { onSinkDisconnected(event.arg, event.value) }
+                EVENT_STATE_CHANGED, EVENT_UNDERRUN, EVENT_ERROR -> Unit
+                else -> Unit
+            }
         }
     }
 
@@ -301,8 +336,13 @@ class EnginePlayer(
         const val POLL_INTERVAL_MS = 50L
         const val STALL_HINT_MS = 2_000L
         const val STALL_HINT = "音频输出没有推进（设备未就绪或被占用）"
-        const val EVENT_STRIDE = 256
+
+        // 与 C++ core::Event::Type 的取值一一对应（顺序即协议）
+        const val EVENT_STATE_CHANGED = 0
         const val EVENT_TRACK_ENDED = 1
+        const val EVENT_UNDERRUN = 2
+        const val EVENT_ERROR = 3
+        const val EVENT_SINK_DISCONNECTED = 4
 
         // 与 C++ core::State 的取值一一对应（顺序即协议）
         const val STATE_PLAYING = 2

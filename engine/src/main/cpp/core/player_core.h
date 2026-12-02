@@ -29,7 +29,13 @@ namespace folia::core {
 enum class State : std::uint8_t { kIdle = 0, kPreparing, kPlaying, kPaused, kEnded, kError };
 
 struct Event {
-  enum class Type : std::uint8_t { kStateChanged = 0, kTrackEnded, kUnderrun, kError };
+  enum class Type : std::uint8_t {
+    kStateChanged = 0,
+    kTrackEnded,
+    kUnderrun,
+    kError,
+    kSinkDisconnected,  // 输出流被系统断开（设备切换）；value 带平台错误码
+  };
   Type type{Type::kStateChanged};
   std::uint8_t arg{0};
   std::int64_t value{0};
@@ -79,10 +85,13 @@ class PlayerCore {
   int buffered_frames() const noexcept { return pump_.buffered_frames(); }
   std::uint64_t source_position_frames() const noexcept { return pump_.source_position(); }
   bool drained() const noexcept { return pump_.exhausted(); }
+  bool priming() const noexcept { return pump_.priming(); }  // 诊断：seek/换源重填中
 
  private:
   static void render_thunk(void* user, float* const* channels, int frames) noexcept;
   void render(float* const* channels, int frames) noexcept;  // 音频线程
+  static void sink_disconnect_thunk(void* user, int error) noexcept;
+  void on_sink_disconnect(int error) noexcept;  // 平台音频线程
   void emit_control(Event event) noexcept;
   void emit_audio(Event event) noexcept;
 

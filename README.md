@@ -1,6 +1,7 @@
 # folia-native
 
-Folia 风格的安卓原生音乐播放器。当前进度：**基础可用** —— 能扫描本地音乐、按队列播放、切歌、拖进度、后台播放，
+Folia 风格的安卓原生音乐播放器。当前进度：**基础可用 + 调音框架** —— 能扫描本地音乐、按队列播放、切歌、拖进度、后台播放；
+调音支持简单层/高级层双层编辑，两层共享同一份 `Prescription`，切换不丢参数。
 底层（时钟 / 解码 / DSP / 线程模型 / 模块边界）按"以后还要改十年"的标准铺好了。
 
 - 报告 §5 全局不变量 → 逐条落到代码（见下表）
@@ -14,11 +15,16 @@ Folia 风格的安卓原生音乐播放器。当前进度：**基础可用** —
 | --- | --- |
 | 本地曲库（MediaStore 扫描 + 权限处理） | ✅ 实现 |
 | 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 | ✅ 实现（队列在引擎侧，不在 UI 侧） |
-| 真实解码：WAV / FLAC / MP3 | ✅ dr_libs，**36 项单测含真解码** |
+| 真实解码：WAV / FLAC / MP3 | ✅ dr_libs，**主机 52 项单测含真解码** |
 | 真实解码：AAC / M4A / OGG / OPUS / AMR | ✅ MediaCodec（NDK 系统解码器，编译通过、未真机验证） |
 | 桌面兜底解码：WMA / APE 等 | ✅ 可选 FFmpeg（`pkg-config` 找到即启用） |
 | 后台播放 + 通知栏 + 锁屏 + 耳机线控 | ✅ MediaSession + 前台服务 + 音频焦点 |
-| C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 36 项单测通过（`-Werror` 无警告） |
+| 音频设备切换（接入/拔出蓝牙、耳机） | ✅ `ErrorDisconnected` 走边沿事件，上层重建输出流并恢复进度/状态，不再"播放中却无声" |
+| C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 主机 52 项单测（1 例 M4A 依赖 FFmpeg 解码库，本机缺失时跳过） |
+| 调音配方单一真源 | ✅ proto3 编解码（`engine/proto/prescription.proto`），Kotlin 编码 / C++ 解码同一份字节，`PeqBand.q` 不再丢失 |
+| 调音双层视图 | ✅ 简单层（直通/宽度/前级）+ 高级层（PEQ 逐段）；共享一份 `Prescription`，切换不丢参数 |
+| 调音状态一致性 | ✅ 18 项 domain 单测：夹取、段数上限、直通联动、拖动合并落盘、跨视图同值 |
+| 命令 / 事件通道 | ✅ 配方按二进制原子生效；事件按 `(type, arg, value)` 原样过桥，不截断 64 位 payload |
 | APK 构建（arm64-v8a + armeabi-v7a） | ✅ 本机实测 BUILD SUCCESSFUL，JNI 符号已核对 |
 | 真机运行 | ⬜ 本环境无 KVM/真机，**必须你来验**（见"验证状态"） |
 | Vulkan 舞台 / MSDF 歌词 / 封面 | ⬜ 阶段 5 |
@@ -66,6 +72,11 @@ engine/src/main/cpp/
    音频回调只做一次 `memcpy` 式的 `pull()`。MediaCodec 单次出帧可能耗到毫秒级，放在回调里必然爆音；
    这条是"能播 m4a"的前提。缓冲欠载只记 `xruns`，不会误判成曲终（曲终要同时满足"源已读完 + 缓冲已空"）。
 
+5. **设备断开由上层恢复，音频线程只投递。** 接入蓝牙时系统切换输出，Oboe 报 `ErrorDisconnected`——
+   它的自动重建在"先断旧设备、再连新设备"场景下不可靠。`AudioSink` 抽象出 `DisconnectFn`，
+   音频线程只发一条 `kSinkDisconnected` 边沿事件；`EnginePlayer` 在串行命令通道里重建输出流、
+   seek 回原进度、按断连前状态续播。引擎对 Oboe/蓝牙零感知，恢复路径与 play/pause 共用同一上下文。
+
 ## 构建与验证
 
 主机（不需要 NDK / Android，本机已实测）：
@@ -73,7 +84,9 @@ engine/src/main/cpp/
 ```bash
 cmake -S engine -B engine/build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build engine/build-host
-./engine/build-host/tests/folia_tests        # 36 case(s), 0 failed
+./engine/build-host/tests/folia_tests        # 51 case(s)，1 例依赖 FFmpeg 解码库
+
+./gradlew :domain:test                       # 18 case(s)：调音 reducer / 会话契约
 ```
 
 解码测试用 ffmpeg 现场生成 FLAC/MP3/M4A 素材（不把二进制塞进仓库）；没有 ffmpeg 时只跑自造 WAV 的用例。
@@ -91,7 +104,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 BUILD SUCCESSFUL
 app-debug.apk 13 MB
 lib/{arm64-v8a,armeabi-v7a}/libfolia.so  +  liboboe.so
-JNI 导出 18 个符号，与 Kotlin external 声明逐一对齐
+JNI 导出 20 个符号，与 Kotlin external 声明逐一对齐
 ```
 
 ## 验证状态（说清楚边界）
@@ -129,15 +142,15 @@ JNI 导出 18 个符号，与 Kotlin external 声明逐一对齐
 - 不做重采样：44.1k/48k 混合歌单会各开一次输出流（有几十毫秒切换间隙）。
 - 5.1/7.1 只取前两路，没有下混矩阵。
 - AAC 末尾按帧对齐，可能多出几十毫秒静音（无 gapless 元数据）。
-- 没有封面、没有歌词上屏、没有 DSP 界面（阶段 2–5）。
+- 没有封面、没有歌词上屏（阶段 5）；简单层的预设/Bass/Treble/Crossfeed 与高级层的图形 EQ/A-B 盲听/配方导入导出分别在阶段 3、4。
 - 曲库只扫 MediaStore，不支持 SAF 目录 / 网络流（`MusicLibrary` 契约已留好）。
 
 ## 下一步（对应报告 §9）
 
 | 阶段 | 落点 |
 | --- | --- |
-| 1 收尾 | `Event` 扩成命令/事件总线；Djinni 生成代码替换手写 JNI |
-| 2 | 双层调音 UI（简单层/高级层共用同一份 `Prescription`） |
+| 1 收尾 | ✅ `Prescription` 走 protobuf 单一线格式；事件按 `(type,arg,value)` 保真过桥。⬜ 接入 Djinni 代码生成（需工具链）替换手写 JNI |
+| 2 | ✅ 双层调音 UI：简单层/高级层共享同一份 `Prescription`，`ToneReducer` 纯函数裁决，`ToneSession` 统一落盘/下发 |
 | 3 | 预设、Bass/Treble（`biquad` shelf 已就绪）、Crossfeed（新模块 + 一行注册） |
-| 4 | PEQ 全参量 UI、A/B 盲听、配方导入导出（protobuf） |
+| 4 | PEQ 全参量图形 UI、A/B 盲听、配方导入导出（protobuf） |
 | 5 | `engine/src/main/cpp/render/`（Vulkan/MSDF），`PlayerScreen` 换成 SurfaceView 舞台 |

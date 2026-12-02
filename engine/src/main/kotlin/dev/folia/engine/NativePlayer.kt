@@ -4,6 +4,15 @@ import android.os.ParcelFileDescriptor
 import dev.folia.domain.model.Prescription
 
 /**
+ * 从桥上传回的一条引擎事件。字段与 `idl/player.djinni` 的 player_event 一一对应：
+ * [type] 事件类别、[arg] 附加码（如状态值）、[value] 结构化载荷（如错误码/微秒）。
+ *
+ * 用三元组而不是打包 int，是因为 value 是 64 位——打包会截断它，
+ * 后续的 seek 完成、错误详情都依赖这个值。
+ */
+internal data class PlayerEvent(val type: Int, val arg: Int, val value: Long)
+
+/**
  * JNI 直通层：只做类型搬运，不含任何业务逻辑。
  * 方法名与 C++ bridge/jni_entry.cc 一一对应；将来由 Djinni 按 idl/player.djinni 生成同名绑定替换本文件。
  */
@@ -64,20 +73,22 @@ internal class NativePlayer {
         if (handle != 0L) nativeSetVolume(handle, gain)
     }
 
-    fun apply(prescription: Prescription) {
-        if (handle == 0L) return
-        nativeApplyPrescription(
-            handle,
-            prescription.passthrough,
-            prescription.replayGainDb,
-            prescription.preampDb,
-            prescription.width,
-            flattenBands(prescription),
-        )
+    /**
+     * 应用整份调音配方：序列化为 protobuf 后一次性过桥。
+     * 返回 false 表示引擎侧拒绝（字节损坏或引擎未就绪），调用方据此决定是否提示。
+     */
+    fun apply(prescription: Prescription): Boolean {
+        if (handle == 0L) return false
+        return nativeApplyPrescription(handle, PrescriptionCodec.encode(prescription))
     }
 
-    /** 返回打包后的 (type, arg)；无事件为 -1。 */
-    fun pollEvent(): Int = if (handle == 0L) -1 else nativePollEvent(handle)
+    /** 取一条事件；队列空返回 null。 */
+    fun pollEvent(): PlayerEvent? {
+        if (handle == 0L) return null
+        val raw = nativePollEvent(handle) ?: return null
+        if (raw.size < 3) return null
+        return PlayerEvent(raw[0].toInt(), raw[1].toInt(), raw[2])
+    }
 
     val state: Int get() = if (handle == 0L) 0 else nativeState(handle)
     val latencySamples: Int get() = if (handle == 0L) 0 else nativeLatencySamples(handle)
@@ -99,19 +110,6 @@ internal class NativePlayer {
         if (current != 0L) nativeDestroy(current)
     }
 
-    private fun flattenBands(prescription: Prescription): FloatArray {
-        val bands = prescription.peq
-        val flat = FloatArray(bands.size * BAND_STRIDE)
-        bands.forEachIndexed { index, band ->
-            val base = index * BAND_STRIDE
-            flat[base] = band.type.ordinal.toFloat()
-            flat[base + 1] = if (band.enabled) 1f else 0f
-            flat[base + 2] = band.freqHz
-            flat[base + 3] = band.gainDb
-        }
-        return flat
-    }
-
     private external fun nativeCreate(): Long
     private external fun nativeDestroy(handle: Long)
     private external fun nativeStart(handle: Long, sampleRate: Int, channels: Int, burst: Int): Boolean
@@ -124,15 +122,10 @@ internal class NativePlayer {
     private external fun nativePause(handle: Long)
     private external fun nativeSeek(handle: Long, micros: Long)
     private external fun nativeSetVolume(handle: Long, gain: Float)
-    private external fun nativeApplyPrescription(
-        handle: Long,
-        passthrough: Boolean,
-        replayGainDb: Float,
-        preampDb: Float,
-        width: Float,
-        bands: FloatArray,
-    )
-    private external fun nativePollEvent(handle: Long): Int
+
+    /** bytes = Prescription 的 protobuf 序列化结果；返回是否被引擎接受。 */
+    private external fun nativeApplyPrescription(handle: Long, bytes: ByteArray): Boolean
+    private external fun nativePollEvent(handle: Long): LongArray?
     private external fun nativeState(handle: Long): Int
     private external fun nativePositionMicros(handle: Long): Long
     private external fun nativeLatencySamples(handle: Long): Int
@@ -141,9 +134,6 @@ internal class NativePlayer {
     private external fun nativeDumpLog(): String
 
     private companion object {
-        /** 每段 4 个标量（type/enabled/freq/gain），与 jni_entry.cc 的 per_band 对齐。 */
-        const val BAND_STRIDE = 4
-
         init {
             System.loadLibrary("folia")
         }

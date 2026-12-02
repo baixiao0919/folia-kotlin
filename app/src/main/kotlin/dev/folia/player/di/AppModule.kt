@@ -13,7 +13,12 @@ import dev.folia.domain.model.Track
 import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.PlayerController
 import dev.folia.domain.repository.PresetRepository
+import dev.folia.domain.tone.ToneController
+import dev.folia.domain.tone.ToneSession
 import dev.folia.engine.EnginePlayer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import javax.inject.Singleton
 
 /**
@@ -42,6 +47,24 @@ object AppModule {
     @Singleton
     fun provideMusicLibrary(@ApplicationContext context: Context): MusicLibrary =
         MediaStoreMusicLibrary(context)
+
+    /**
+     * 调音会话是"一份状态、两个视图"的唯一持有者。
+     * 用进程级作用域而不是 ViewModel 作用域：离开调音页后状态与落盘都还在。
+     */
+    @Provides
+    @Singleton
+    fun provideToneController(
+        player: PlayerController,
+        presets: PresetRepository,
+        @ApplicationScope scope: CoroutineScope,
+    ): ToneController = ToneSession(player, presets, scope)
+
+    @Provides
+    @Singleton
+    @ApplicationScope
+    fun provideApplicationScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private fun openTrackFd(context: Context, track: Track): Int = runCatching {
         context.contentResolver.openFileDescriptor(Uri.parse(track.uri), "r")?.detachFd() ?: -1

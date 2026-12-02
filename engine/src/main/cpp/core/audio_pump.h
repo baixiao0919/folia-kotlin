@@ -12,6 +12,8 @@
 //   控制线程：set_source / request_seek / set_running（都不在 RT 上下文）
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -37,6 +39,8 @@ class AudioPump {
   void set_source(std::unique_ptr<decode::AudioSource> source);
   void request_seek(std::uint64_t frame);
   void set_running(bool running) noexcept;
+  // 换源 / 起播 / seek 都要唤醒泵线程：它平时阻塞在条件变量上，不再轮询。
+  void wake() noexcept;
 
   // ---- 音频线程 ----
   // 从缓冲取数据并拆成 planar；返回实际取到的帧数（不足即欠载，由调用方补静音）
@@ -51,6 +55,9 @@ class AudioPump {
   int sample_rate() const noexcept { return sample_rate_.load(std::memory_order_acquire); }
   // 源侧已读到的帧位置（解码进度，不是播放进度）——用于诊断/测试
   std::uint64_t source_position() const;
+  // seek 后的重填门：true 表示"已请求 seek，但新位置的第一块还没进缓冲"。
+  // 门开期间音频线程继续消费旧缓冲（避免静音），但不推进播放时钟、不计欠载。
+  bool priming() const noexcept { return priming_.load(std::memory_order_acquire); }
 
  private:
   void run();
@@ -69,8 +76,12 @@ class AudioPump {
   std::atomic<bool> running_{false};
   std::atomic<bool> quit_{false};
   std::atomic<bool> eof_{false};
+  // 泵线程空闲时阻塞在这里，而不是每 2ms 醒一次空转。
+  // 与 source_mutex_ 配套使用（wait 需要 mutex）；notify 不必持锁。
+  std::condition_variable cv_;
   std::atomic<std::uint64_t> pending_seek_{0};
   std::atomic<bool> has_pending_seek_{false};
+  std::atomic<bool> priming_{false};
   std::atomic<int> sample_rate_{0};
 
   // 诊断计数：只在泵线程读写，仅用于日志限流

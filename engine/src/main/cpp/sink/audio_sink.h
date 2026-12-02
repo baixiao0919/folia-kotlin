@@ -27,7 +27,17 @@ class AudioSink {
   // 用函数指针而非 std::function：注册路径不分配，且能标明 noexcept
   using RenderFn = void (*)(void* user, float* const* channels, int frames) noexcept;
 
+  // 输出流意外断开（设备切换/蓝牙断连）时，由实现方在平台回调线程触发。
+  // 上层收到后只记录并投递事件；真正的 open/close 必须回到控制线程执行。
+  using DisconnectFn = void (*)(void* user, int error) noexcept;
+
   virtual ~AudioSink() = default;
+
+  // 默认空实现：不感知设备切换的 sink（如 NullSink 在测试中）无需重写。
+  virtual void set_disconnect_listener(DisconnectFn fn, void* user) noexcept {
+    (void)fn;
+    (void)user;
+  }
 
   virtual bool open(const SinkConfig& config, RenderFn render, void* user) = 0;
   virtual void close() = 0;

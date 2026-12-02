@@ -65,6 +65,7 @@ endif()
 set(FOLIA_CORE_SOURCES
   src/main/cpp/diag/log.cc
   src/main/cpp/model/prescription.cc
+  src/main/cpp/model/prescription_codec.cc
   src/main/cpp/dsp/registry.cc
   src/main/cpp/dsp/biquad.cc
   src/main/cpp/dsp/chain.cc
