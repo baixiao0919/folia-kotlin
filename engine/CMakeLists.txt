@@ -72,6 +72,8 @@ set(FOLIA_CORE_SOURCES
   src/main/cpp/dsp/modules/gain.cc
   src/main/cpp/dsp/modules/peq.cc
   src/main/cpp/dsp/modules/width.cc
+  src/main/cpp/dsp/modules/tone.cc
+  src/main/cpp/dsp/modules/crossfeed.cc
   src/main/cpp/core/audio_pump.cc
   src/main/cpp/core/player_core.cc
   src/main/cpp/lyric/lrc.cc

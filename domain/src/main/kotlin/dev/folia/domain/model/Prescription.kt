@@ -14,6 +14,12 @@ data class Prescription(
     val preampDb: Float = 0f,
     val peq: List<PeqBand> = emptyList(),
     val width: Float = 1f,
+    /** 音调：低频 shelf 增益（dB），0 为中性。 */
+    val bassDb: Float = 0f,
+    /** 音调：高频 shelf 增益（dB），0 为中性。 */
+    val trebleDb: Float = 0f,
+    /** 交叉馈送强度 0..1，0 为中性。 */
+    val crossfeed: Float = 0f,
 ) {
     /** 简单层视图：宽度的百分比写法（不存储，只投影）。 */
     val widthPercent: Int get() = (width * 100f).roundToInt()

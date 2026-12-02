@@ -15,15 +15,16 @@ Folia 风格的安卓原生音乐播放器。当前进度：**基础可用 + 调
 | --- | --- |
 | 本地曲库（MediaStore 扫描 + 权限处理） | ✅ 实现 |
 | 播放 / 暂停 / 上一首 / 下一首 / 拖进度 / 音量 | ✅ 实现（队列在引擎侧，不在 UI 侧） |
-| 真实解码：WAV / FLAC / MP3 | ✅ dr_libs，**主机 52 项单测含真解码** |
+| 真实解码：WAV / FLAC / MP3 | ✅ dr_libs，**主机 57 项单测含真解码** |
 | 真实解码：AAC / M4A / OGG / OPUS / AMR | ✅ MediaCodec（NDK 系统解码器，编译通过、未真机验证） |
 | 桌面兜底解码：WMA / APE 等 | ✅ 可选 FFmpeg（`pkg-config` 找到即启用） |
 | 后台播放 + 通知栏 + 锁屏 + 耳机线控 | ✅ MediaSession + 前台服务 + 音频焦点 |
 | 音频设备切换（接入/拔出蓝牙、耳机） | ✅ `ErrorDisconnected` 走边沿事件，上层重建输出流并恢复进度/状态，不再"播放中却无声" |
-| C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 主机 52 项单测（1 例 M4A 依赖 FFmpeg 解码库，本机缺失时跳过） |
+| C++ 引擎核心（时钟 / 解码泵 / DSP 链 / PEQ / 宽度 / 增益 / LRC） | ✅ 主机 57 项单测（1 例 M4A 依赖 FFmpeg 解码库，本机缺失时跳过） |
 | 调音配方单一真源 | ✅ proto3 编解码（`engine/proto/prescription.proto`），Kotlin 编码 / C++ 解码同一份字节，`PeqBand.q` 不再丢失 |
-| 调音双层视图 | ✅ 简单层（直通/宽度/前级）+ 高级层（PEQ 逐段）；共享一份 `Prescription`，切换不丢参数 |
-| 调音状态一致性 | ✅ 18 项 domain 单测：夹取、段数上限、直通联动、拖动合并落盘、跨视图同值 |
+| 调音双层视图 | ✅ 简单层（直通/预设/低音/高音/交叉/宽度/前级）+ 高级层（PEQ 逐段）；共享一份 `Prescription`，切换不丢参数 |
+| 阶段 3 调音模块 | ✅ 音调（低频/高频 shelf）+ 交叉馈送两个新 DSP 模块，注册表按信号链顺序接入；5 个出厂预设 |
+| 调音状态一致性 | ✅ 23 项 domain 单测 + 3 项 Kotlin codec 契约测试：夹取、段数上限、直通联动、预设套用、拖动合并落盘、跨视图同值 |
 | 命令 / 事件通道 | ✅ 配方按二进制原子生效；事件按 `(type, arg, value)` 原样过桥，不截断 64 位 payload |
 | APK 构建（arm64-v8a + armeabi-v7a） | ✅ 本机实测 BUILD SUCCESSFUL，JNI 符号已核对 |
 | 真机运行 | ⬜ 本环境无 KVM/真机，**必须你来验**（见"验证状态"） |
@@ -84,9 +85,10 @@ engine/src/main/cpp/
 ```bash
 cmake -S engine -B engine/build-host -G Ninja -DCMAKE_BUILD_TYPE=Debug
 cmake --build engine/build-host
-./engine/build-host/tests/folia_tests        # 51 case(s)，1 例依赖 FFmpeg 解码库
+./engine/build-host/tests/folia_tests        # 57 case(s)，1 例依赖 FFmpeg 解码库
 
-./gradlew :domain:test                       # 18 case(s)：调音 reducer / 会话契约
+./gradlew :domain:test                       # 23 case(s)：调音 reducer / 会话契约
+./gradlew :engine:test                       # 3 case(s)：Kotlin protobuf 编码字段号契约
 ```
 
 解码测试用 ffmpeg 现场生成 FLAC/MP3/M4A 素材（不把二进制塞进仓库）；没有 ffmpeg 时只跑自造 WAV 的用例。
@@ -151,6 +153,6 @@ JNI 导出 20 个符号，与 Kotlin external 声明逐一对齐
 | --- | --- |
 | 1 收尾 | ✅ `Prescription` 走 protobuf 单一线格式；事件按 `(type,arg,value)` 保真过桥。⬜ 接入 Djinni 代码生成（需工具链）替换手写 JNI |
 | 2 | ✅ 双层调音 UI：简单层/高级层共享同一份 `Prescription`，`ToneReducer` 纯函数裁决，`ToneSession` 统一落盘/下发 |
-| 3 | 预设、Bass/Treble（`biquad` shelf 已就绪）、Crossfeed（新模块 + 一行注册） |
+| 3 | ✅ 5 个出厂预设、Bass/Treble（shelf）、Crossfeed（一阶低通交叉），3 个新模块按注册表接入 |
 | 4 | PEQ 全参量图形 UI、A/B 盲听、配方导入导出（protobuf） |
 | 5 | `engine/src/main/cpp/render/`（Vulkan/MSDF），`PlayerScreen` 换成 SurfaceView 舞台 |

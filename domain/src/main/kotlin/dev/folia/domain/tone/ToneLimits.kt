@@ -16,6 +16,13 @@ object ToneLimits {
     val PREAMP_DB = -24f..12f
     val REPLAY_GAIN_DB = -30f..30f
 
+    /** 音调 shelf 增益：与 C++ sanitized() 的 bass/treble ±12 dB 一致。 */
+    val BASS_DB = -12f..12f
+    val TREBLE_DB = -12f..12f
+
+    /** 交叉馈送强度：与 C++ sanitized() 的 0..1 一致。 */
+    val CROSSFEED = 0f..1f
+
     val BAND_FREQ_HZ = 20f..20000f
     val BAND_GAIN_DB = -24f..24f
     val BAND_Q = 0.1f..18f

@@ -19,6 +19,9 @@ Prescription sanitized(const Prescription& in) noexcept {
   out.replay_gain_db = clamp_finite(out.replay_gain_db, -30.0f, 30.0f, 0.0f);
   out.preamp_db = clamp_finite(out.preamp_db, -24.0f, 12.0f, 0.0f);
   out.width = clamp_finite(out.width, 0.0f, 2.0f, 1.0f);
+  out.bass_db = clamp_finite(out.bass_db, -12.0f, 12.0f, 0.0f);
+  out.treble_db = clamp_finite(out.treble_db, -12.0f, 12.0f, 0.0f);
+  out.crossfeed = clamp_finite(out.crossfeed, 0.0f, 1.0f, 0.0f);
 
   if (out.peq_count > kMaxPeqBands) out.peq_count = kMaxPeqBands;
   for (int i = 0; i < out.peq_count; ++i) {

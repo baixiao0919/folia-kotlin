@@ -1,7 +1,9 @@
 #include "dsp/registry.h"
 
+#include "dsp/modules/crossfeed.h"
 #include "dsp/modules/gain.h"
 #include "dsp/modules/peq.h"
+#include "dsp/modules/tone.h"
 #include "dsp/modules/width.h"
 
 namespace folia::dsp {
@@ -17,10 +19,13 @@ const std::vector<ModuleSpec>& registry() {
       // [ ] FIR 卷积（固有延迟，插入此处）
       // [x] PEQ
       {"peq", make_peq, peq_configure, peq_neutral},
-      // [ ] Crossfeed
+      // [x] Crossfeed（阶段 3）
+      {"crossfeed", make_crossfeed, crossfeed_configure, crossfeed_neutral},
       // [x] 空间：宽度（更完整的空间处理后续并入同一节）
       {"width", make_width, width_configure, width_neutral},
-      // [ ] 音调 / 响度 / 矩阵 / 限幅 / dither
+      // [x] 音调：低频/高频 shelf（阶段 3）
+      {"tone", make_tone, tone_configure, tone_neutral},
+      // [ ] 响度 / 矩阵 / 限幅 / dither
   };
   return kSpecs;
 }

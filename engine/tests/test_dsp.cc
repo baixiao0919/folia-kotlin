@@ -45,12 +45,16 @@ folia::model::Prescription neutral_but_enabled() {
 
 TEST(registry_order_is_single_source_of_truth) {
   const auto& specs = folia::dsp::registry();
-  CHECK_EQ(specs.size(), std::size_t{4});
+  CHECK_EQ(specs.size(), std::size_t{6});
   CHECK_EQ(std::string(specs[0].id), std::string("rg"));
   CHECK_EQ(std::string(specs[1].id), std::string("preamp"));
   CHECK_EQ(std::string(specs[2].id), std::string("peq"));
-  CHECK_EQ(std::string(specs[3].id), std::string("width"));
+  CHECK_EQ(std::string(specs[3].id), std::string("crossfeed"));
+  CHECK_EQ(std::string(specs[4].id), std::string("width"));
+  CHECK_EQ(std::string(specs[5].id), std::string("tone"));
   CHECK(folia::dsp::find_spec("peq") != nullptr);
+  CHECK(folia::dsp::find_spec("crossfeed") != nullptr);
+  CHECK(folia::dsp::find_spec("tone") != nullptr);
   CHECK(folia::dsp::find_spec("nope") == nullptr);
 }
 
@@ -191,7 +195,118 @@ TEST(chain_reports_zero_latency_for_non_delaying_modules) {
   auto p = neutral_but_enabled();
   p.preamp_db = 3.0f;
   p.width = 1.2f;
+  p.bass_db = 3.0f;
+  p.treble_db = -2.0f;
+  p.crossfeed = 0.5f;
   chain.apply(p);
   CHECK_EQ(chain.latency_samples(), 0);
-  CHECK_EQ(chain.size(), std::size_t{4});
+  CHECK_EQ(chain.size(), std::size_t{6});
+}
+
+TEST(tone_gains_are_bit_transparent_at_zero) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.bass_db = 0.0f;
+  p.treble_db = 0.0f;
+  chain.apply(p);
+
+  Stereo test;
+  const std::vector<float> before = test.left;
+  const std::vector<float> before_right = test.right;
+  chain.process(test.block());
+  CHECK(identical(before, test.left));
+  CHECK(identical(before_right, test.right));
+  CHECK_EQ(chain.active_modules(), 0);  // 零增益 shelf 判为中性
+}
+
+TEST(tone_bass_and_treble_change_signal) {
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.bass_db = 9.0f;
+    chain.apply(p);
+    Stereo test;
+    const std::vector<float> before = test.left;
+    chain.process(test.block());
+    CHECK(!identical(before, test.left));
+    CHECK_EQ(chain.active_modules(), 1);
+  }
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.treble_db = -9.0f;
+    chain.apply(p);
+    Stereo test;
+    const std::vector<float> before = test.right;
+    chain.process(test.block());
+    CHECK(!identical(before, test.right));
+    CHECK_EQ(chain.active_modules(), 1);
+  }
+}
+
+TEST(crossfeed_is_bit_transparent_at_zero) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.crossfeed = 0.0f;
+  chain.apply(p);
+
+  Stereo test;
+  const std::vector<float> before = test.left;
+  const std::vector<float> before_right = test.right;
+  chain.process(test.block());
+  CHECK(identical(before, test.left));
+  CHECK(identical(before_right, test.right));
+  CHECK_EQ(chain.active_modules(), 0);
+}
+
+TEST(crossfeed_mixes_opposite_channel) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.crossfeed = 1.0f;  // 最大强度
+  chain.apply(p);
+
+  // 右声道全零：开交叉后左声道应被"拉向"自身衰减（keep<1），不再等于原样本；
+  // 同时右声道应出现来自左声道的能量。
+  Stereo test;
+  std::fill(test.right.begin(), test.right.end(), 0.0f);
+  const std::vector<float> before = test.left;
+  chain.process(test.block());
+
+  bool left_changed = false;
+  for (int i = 0; i < kFrames; ++i) {
+    if (test.left[i] != before[i]) left_changed = true;
+    CHECK(std::isfinite(test.left[i]));
+    CHECK(std::isfinite(test.right[i]));
+  }
+  CHECK(left_changed);
+  // 右声道应从 0 变成非零（左声道能量经低通串过来）
+  bool right_has_energy = false;
+  for (float sample : test.right) {
+    if (std::abs(sample) > 1e-6f) right_has_energy = true;
+  }
+  CHECK(right_has_energy);
+  CHECK_EQ(chain.active_modules(), 1);
+}
+
+TEST(tone_survives_extreme_gains_without_nan) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.bass_db = 12.0f;
+  p.treble_db = 12.0f;
+  chain.apply(p);
+
+  Stereo test;
+  test.left[0] = 1e30f;
+  test.right[0] = -1e30f;
+  chain.process(test.block());
+  for (int i = 0; i < kFrames; ++i) {
+    CHECK(std::isfinite(test.left[i]));
+    CHECK(std::isfinite(test.right[i]));
+  }
 }

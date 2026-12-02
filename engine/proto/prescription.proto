@@ -38,6 +38,13 @@ message Prescription {
   // 立体声宽度，1.0 为中性
   float width = 6;
 
-  // 预留：crossfeed / 空间强度 / 音调 / 响度 / 矩阵 / 限幅
+  // 音调（阶段 3）：低频/高频 shelf 增益，0 dB 中性
+  float bass_db = 7;
+  float treble_db = 8;
+
+  // 交叉馈送强度，0 中性 / 1 最强
+  float crossfeed = 9;
+
+  // 预留：空间强度 / 响度 / 矩阵 / 限幅
   // 新增时在此续号，不要复用已废弃字段号。
 }

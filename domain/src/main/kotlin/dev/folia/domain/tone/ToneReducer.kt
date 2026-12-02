@@ -4,6 +4,7 @@ import dev.folia.domain.model.FilterType
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.ToneEdit
+import dev.folia.domain.model.TonePreset
 
 /**
  * 纯函数 reducer：`(当前配方, 编辑意图) -> 新配方`。
@@ -34,6 +35,23 @@ object ToneReducer {
             current,
             current.copy(replayGainDb = clampFinite(edit.db, ToneLimits.REPLAY_GAIN_DB, 0f)),
         )
+
+        is ToneEdit.SetBassDb -> tuning(
+            current,
+            current.copy(bassDb = clampFinite(edit.db, ToneLimits.BASS_DB, 0f)),
+        )
+
+        is ToneEdit.SetTrebleDb -> tuning(
+            current,
+            current.copy(trebleDb = clampFinite(edit.db, ToneLimits.TREBLE_DB, 0f)),
+        )
+
+        is ToneEdit.SetCrossfeed -> tuning(
+            current,
+            current.copy(crossfeed = clampFinite(edit.amount, ToneLimits.CROSSFEED, 0f)),
+        )
+
+        is ToneEdit.ApplyPreset -> applyPreset(edit.preset)
 
         is ToneEdit.SetBandEnabled -> tuning(
             current,
@@ -88,6 +106,30 @@ object ToneReducer {
 
         ToneEdit.Reset -> if (current == Prescription()) current else Prescription()
     }
+
+    /**
+     * 套用预设：把模板夹到合法区间后作为新配方。
+     * 走与手动调音相同的 param 约束，避免某个预设手滑写了越界值送进引擎。
+     */
+    private fun applyPreset(preset: TonePreset): Prescription = sanitize(preset.prescription)
+
+    /** 把一份配方夹到所有合法区间；NaN/越界一律回中性值。 */
+    private fun sanitize(p: Prescription): Prescription = p.copy(
+        passthrough = p.passthrough,
+        replayGainDb = clampFinite(p.replayGainDb, ToneLimits.REPLAY_GAIN_DB, 0f),
+        preampDb = clampFinite(p.preampDb, ToneLimits.PREAMP_DB, 0f),
+        width = clampFinite(p.width, 0f..2f, 1f),
+        bassDb = clampFinite(p.bassDb, ToneLimits.BASS_DB, 0f),
+        trebleDb = clampFinite(p.trebleDb, ToneLimits.TREBLE_DB, 0f),
+        crossfeed = clampFinite(p.crossfeed, ToneLimits.CROSSFEED, 0f),
+        peq = p.peq.take(ToneLimits.MAX_PEQ_BANDS).map { band ->
+            band.copy(
+                freqHz = clampFinite(band.freqHz, ToneLimits.BAND_FREQ_HZ, 1000f),
+                gainDb = clampFinite(band.gainDb, ToneLimits.BAND_GAIN_DB, 0f),
+                q = clampFinite(band.q, ToneLimits.BAND_Q, 0.707f),
+            )
+        },
+    )
 
     /** 真正改了参数就顺手解除直通；没改（空操作）则原样返回，避免误关直通。 */
     private fun tuning(current: Prescription, candidate: Prescription): Prescription {

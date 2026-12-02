@@ -20,6 +20,18 @@ sealed interface ToneEdit {
 
     data class SetReplayGainDb(val db: Float) : ToneEdit
 
+    /** 音调：低频 shelf 增益（dB）。 */
+    data class SetBassDb(val db: Float) : ToneEdit
+
+    /** 音调：高频 shelf 增益（dB）。 */
+    data class SetTrebleDb(val db: Float) : ToneEdit
+
+    /** 交叉馈送强度 0..1。 */
+    data class SetCrossfeed(val amount: Float) : ToneEdit
+
+    /** 套用一份出厂预设；预设也是配方，复用同一条下发/落盘路径。 */
+    data class ApplyPreset(val preset: TonePreset) : ToneEdit
+
     data class SetBandEnabled(val index: Int, val enabled: Boolean) : ToneEdit
 
     data class SetBandType(val index: Int, val type: FilterType) : ToneEdit

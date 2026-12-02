@@ -2,8 +2,10 @@ package dev.folia.player.ui.tone
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -14,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.ToneEdit
+import dev.folia.domain.model.TonePreset
 import dev.folia.domain.tone.ToneLimits
 import kotlin.math.roundToInt
 
@@ -49,6 +52,52 @@ internal fun SimpleTonePanel(
                 supporting = if (prescription.passthrough) "当前不处理" else "当前处理中",
                 checked = prescription.passthrough,
                 onCheckedChange = { onEdit(ToneEdit.SetPassthrough(it)) },
+            )
+        }
+
+        ToneSection(
+            title = "出厂预设",
+            supporting = "一键套用；之后仍可继续微调，预设只是配方模板。",
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                TonePreset.entries.forEach { preset ->
+                    TextButton(onClick = { onEdit(ToneEdit.ApplyPreset(preset)) }) {
+                        Text(preset.label)
+                    }
+                }
+            }
+        }
+
+        ToneSection(
+            title = "音调",
+            supporting = "低频/高频 shelf，0 dB 不改变声音；调任一滑块自动关闭直通。",
+        ) {
+            ToneSliderRow(
+                label = "低音",
+                valueText = formatDb(prescription.bassDb),
+                value = prescription.bassDb,
+                valueRange = ToneLimits.BASS_DB,
+                onChange = { onEdit(ToneEdit.SetBassDb(it)) },
+            )
+            ToneSliderRow(
+                label = "高音",
+                valueText = formatDb(prescription.trebleDb),
+                value = prescription.trebleDb,
+                valueRange = ToneLimits.TREBLE_DB,
+                onChange = { onEdit(ToneEdit.SetTrebleDb(it)) },
+            )
+        }
+
+        ToneSection(
+            title = "交叉馈送",
+            supporting = "把对侧中低频少量混入本侧，缓解耳机听感的头中效应；0 为关闭。",
+        ) {
+            ToneSliderRow(
+                label = "强度",
+                valueText = formatPercent((prescription.crossfeed * 100f).roundToInt()),
+                value = prescription.crossfeed,
+                valueRange = ToneLimits.CROSSFEED,
+                onChange = { onEdit(ToneEdit.SetCrossfeed(it)) },
             )
         }
 

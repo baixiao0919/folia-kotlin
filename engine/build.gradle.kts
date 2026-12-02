@@ -51,4 +51,14 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     // 必须 api：prefab 的 CMake 配置要传给 native 构建
     api(libs.oboe)
+
+    testImplementation(libs.junit)
+}
+
+// Kotlin codec 的字节格式是三方契约（proto / C++ / Kotlin）的一环，
+// 用纯 JVM 单测锁住固定字节，避免它悄悄漂移而 C++ 侧金标测试看不见 Kotlin 那半边。
+android {
+    testOptions {
+        unitTests.isIncludeAndroidResources = false
+    }
 }

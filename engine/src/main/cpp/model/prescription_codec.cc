@@ -174,6 +174,15 @@ std::vector<std::uint8_t> encode_prescription(const Prescription& in) {
   put_tag(out, 6, kFixed32);
   put_fixed32(out, in.width);
 
+  put_tag(out, 7, kFixed32);
+  put_fixed32(out, in.bass_db);
+
+  put_tag(out, 8, kFixed32);
+  put_fixed32(out, in.treble_db);
+
+  put_tag(out, 9, kFixed32);
+  put_fixed32(out, in.crossfeed);
+
   return out;
 }
 
@@ -224,6 +233,18 @@ bool decode_prescription(const std::uint8_t* data, std::size_t size, Prescriptio
       }
       case 6: {
         if (!read_fixed32(data, size, pos, out.width)) return false;
+        break;
+      }
+      case 7: {
+        if (!read_fixed32(data, size, pos, out.bass_db)) return false;
+        break;
+      }
+      case 8: {
+        if (!read_fixed32(data, size, pos, out.treble_db)) return false;
+        break;
+      }
+      case 9: {
+        if (!read_fixed32(data, size, pos, out.crossfeed)) return false;
         break;
       }
       default:

@@ -49,6 +49,13 @@ struct Prescription {
   // 立体声宽度：1.0 为中性（M/S 等价于直通）
   float width{1.0f};
 
+  // 音调（阶段 3）：低频/高频 shelf 增益，0 dB 为中性
+  float bass_db{0.0f};
+  float treble_db{0.0f};
+
+  // 交叉馈送强度：0 为中性（完全不做交叉），1 为最强
+  float crossfeed{0.0f};
+
   friend bool operator==(const Prescription&, const Prescription&) = default;
 };
 

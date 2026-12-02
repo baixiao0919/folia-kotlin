@@ -35,6 +35,9 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
             preferences[Keys.replayGainDb] = prescription.replayGainDb
             preferences[Keys.preampDb] = prescription.preampDb
             preferences[Keys.width] = prescription.width
+            preferences[Keys.bassDb] = prescription.bassDb
+            preferences[Keys.trebleDb] = prescription.trebleDb
+            preferences[Keys.crossfeed] = prescription.crossfeed
             preferences[Keys.peq] = encodeBands(prescription.peq)
         }
     }
@@ -44,6 +47,9 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         replayGainDb = this[Keys.replayGainDb] ?: 0f,
         preampDb = this[Keys.preampDb] ?: 0f,
         width = this[Keys.width] ?: 1f,
+        bassDb = this[Keys.bassDb] ?: 0f,
+        trebleDb = this[Keys.trebleDb] ?: 0f,
+        crossfeed = this[Keys.crossfeed] ?: 0f,
         peq = decodeBands(this[Keys.peq].orEmpty()),
     )
 
@@ -52,6 +58,9 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         val replayGainDb = floatPreferencesKey("replay_gain_db")
         val preampDb = floatPreferencesKey("preamp_db")
         val width = floatPreferencesKey("width")
+        val bassDb = floatPreferencesKey("bass_db")
+        val trebleDb = floatPreferencesKey("treble_db")
+        val crossfeed = floatPreferencesKey("crossfeed")
         val peq = stringPreferencesKey("peq")
     }
 

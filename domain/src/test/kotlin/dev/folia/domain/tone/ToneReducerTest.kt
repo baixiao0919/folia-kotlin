@@ -4,6 +4,7 @@ import dev.folia.domain.model.FilterType
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.ToneEdit
+import dev.folia.domain.model.TonePreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
@@ -140,5 +141,55 @@ class ToneReducerTest {
         assertEquals(2, FilterType.HIGH_SHELF.ordinal)
         assertEquals(3, FilterType.LOW_PASS.ordinal)
         assertEquals(4, FilterType.HIGH_PASS.ordinal)
+    }
+
+    @Test
+    fun tone_gains_and_crossfeed_are_clamped_and_nan_safe() {
+        assertEquals(12f, ToneReducer.reduce(Prescription(), ToneEdit.SetBassDb(99f)).bassDb, 1e-6f)
+        assertEquals(-12f, ToneReducer.reduce(Prescription(), ToneEdit.SetBassDb(-99f)).bassDb, 1e-6f)
+        assertEquals(0f, ToneReducer.reduce(Prescription(), ToneEdit.SetBassDb(Float.NaN)).bassDb, 1e-6f)
+        assertEquals(12f, ToneReducer.reduce(Prescription(), ToneEdit.SetTrebleDb(99f)).trebleDb, 1e-6f)
+        assertEquals(1f, ToneReducer.reduce(Prescription(), ToneEdit.SetCrossfeed(2f)).crossfeed, 1e-6f)
+        assertEquals(0f, ToneReducer.reduce(Prescription(), ToneEdit.SetCrossfeed(-1f)).crossfeed, 1e-6f)
+    }
+
+    @Test
+    fun tone_edits_do_not_touch_other_parameters() {
+        val p = Prescription(width = 1.3f, preampDb = -3f, bassDb = 1f)
+        val next = ToneReducer.reduce(p, ToneEdit.SetTrebleDb(4f))
+
+        assertEquals(1.3f, next.width, 1e-6f)
+        assertEquals(-3f, next.preampDb, 1e-6f)
+        assertEquals(1f, next.bassDb, 1e-6f)
+        assertEquals(4f, next.trebleDb, 1e-6f)
+        assertFalse(next.passthrough)  // 动参数自动解除直通
+    }
+
+    @Test
+    fun apply_preset_replaces_recipe_and_sanitizes() {
+        val dirty = Prescription(passthrough = false, width = 1.9f, bassDb = 9f, peq = emptyList())
+        val next = ToneReducer.reduce(dirty, ToneEdit.ApplyPreset(TonePreset.HEADPHONE))
+
+        // 耳机预设：交叉 0.6、宽度 1.15、其余中性
+        assertEquals(0.6f, next.crossfeed, 1e-6f)
+        assertEquals(1.15f, next.width, 1e-6f)
+        assertEquals(0f, next.bassDb, 1e-6f)
+        assertEquals(0f, next.trebleDb, 1e-6f)
+        assertFalse(next.passthrough)
+    }
+
+    @Test
+    fun apply_preset_with_peq_survives_band_cap() {
+        val next = ToneReducer.reduce(Prescription(), ToneEdit.ApplyPreset(TonePreset.VOCAL))
+        assertEquals(1, next.peq.size)
+        assertEquals(3000f, next.peq[0].freqHz, 1e-3f)
+        assertEquals(2.5f, next.peq[0].gainDb, 1e-6f)
+    }
+
+    @Test
+    fun flat_preset_restores_factory_defaults() {
+        val dirty = Prescription(passthrough = false, bassDb = 6f, crossfeed = 0.8f)
+        val next = ToneReducer.reduce(dirty, ToneEdit.ApplyPreset(TonePreset.FLAT))
+        assertEquals(Prescription(), next)
     }
 }

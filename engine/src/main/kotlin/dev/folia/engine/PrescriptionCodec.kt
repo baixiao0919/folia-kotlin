@@ -7,7 +7,7 @@ import dev.folia.domain.model.Prescription
  * Prescription → protobuf(proto3) 线格式。
  *
  * 与 C++ 侧 `model/prescription_codec.cc`、契约 `engine/proto/prescription.proto`
- * 三处必须保持同一套字段号。字段号在此写死（1..6），任何重编号都要同时改三方；
+ * 三处必须保持同一套字段号。字段号在此写死（1..9），任何重编号都要同时改三方；
  * C++ 单测 `prescription_codec_reads_wire_by_proto_field_numbers` 是这道契约的闸。
  *
  * 只做编码：解码只在引擎侧发生（音频线程永远不解析字节），
@@ -31,6 +31,9 @@ internal object PrescriptionCodec {
             out.messageField(FIELD_PEQ, encodeBand(band))
         }
         out.fixed32Field(FIELD_WIDTH, prescription.width)
+        out.fixed32Field(FIELD_BASS_DB, prescription.bassDb)
+        out.fixed32Field(FIELD_TREBLE_DB, prescription.trebleDb)
+        out.fixed32Field(FIELD_CROSSFEED, prescription.crossfeed)
         return out.toByteArray()
     }
 
@@ -51,6 +54,9 @@ internal object PrescriptionCodec {
     private const val FIELD_PREAMP = 4
     private const val FIELD_PEQ = 5
     private const val FIELD_WIDTH = 6
+    private const val FIELD_BASS_DB = 7
+    private const val FIELD_TREBLE_DB = 8
+    private const val FIELD_CROSSFEED = 9
 
     // PeqBand 内部字段号
     private const val BAND_TYPE = 1

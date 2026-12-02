@@ -26,6 +26,9 @@ Prescription make_full() {
   p.replay_gain_db = -7.25f;
   p.preamp_db = 3.5f;
   p.width = 1.4f;
+  p.bass_db = -3.5f;
+  p.treble_db = 2.25f;
+  p.crossfeed = 0.6f;
   p.peq_count = 3;
   p.peq[0] = PeqBand{FilterType::kPeak, true, 120.0f, 4.5f, 1.1f};
   p.peq[1] = PeqBand{FilterType::kHighShelf, true, 8000.0f, -2.0f, 0.707f};
@@ -92,6 +95,15 @@ std::vector<std::uint8_t> manual_wire() {
 
   put_tag(out, 6, kFixed32);  // width = 1.25
   put_f32(out, 1.25f);
+
+  put_tag(out, 7, kFixed32);  // bass_db = -4.0
+  put_f32(out, -4.0f);
+
+  put_tag(out, 8, kFixed32);  // treble_db = 3.0
+  put_f32(out, 3.0f);
+
+  put_tag(out, 9, kFixed32);  // crossfeed = 0.5
+  put_f32(out, 0.5f);
   return out;
 }
 
@@ -120,6 +132,9 @@ TEST(prescription_codec_reads_wire_by_proto_field_numbers) {
   CHECK_NEAR(decoded.replay_gain_db, 1.5f, 1e-6);
   CHECK_NEAR(decoded.preamp_db, -2.0f, 1e-6);
   CHECK_NEAR(decoded.width, 1.25f, 1e-6);
+  CHECK_NEAR(decoded.bass_db, -4.0f, 1e-6);
+  CHECK_NEAR(decoded.treble_db, 3.0f, 1e-6);
+  CHECK_NEAR(decoded.crossfeed, 0.5f, 1e-6);
   CHECK_EQ(static_cast<int>(decoded.peq_count), 1);
   CHECK(decoded.peq[0].type == FilterType::kHighShelf);
   CHECK(decoded.peq[0].enabled);
@@ -193,10 +208,10 @@ TEST(prescription_codec_rejects_truncated_payload) {
 }
 
 TEST(prescription_codec_writes_float_little_endian) {
-  // width 是最后写入的字段（field 6, fixed32）；1.0f 的 IEEE 位是 0x3F800000，
+  // crossfeed 是最后写入的字段（field 9, fixed32）；1.0f 的 IEEE 位是 0x3F800000，
   // 小端落盘即 00 00 80 3F。这条锁住字节序，避免换平台后二进制不兼容。
   Prescription p;
-  p.width = 1.0f;
+  p.crossfeed = 1.0f;
   const std::vector<std::uint8_t> bytes = folia::model::encode_prescription(p);
   CHECK(bytes.size() >= 4);
   const std::size_t n = bytes.size();
