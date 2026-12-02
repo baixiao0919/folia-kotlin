@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "rt/smoothed_value.h"
+
 namespace folia::dsp {
 namespace {
 
@@ -29,21 +31,26 @@ class CrossfeedModule final : public Module {
 
   int latency_samples() const noexcept override { return 0; }
 
-  void set_strength(float strength) noexcept { strength_.store(strength, std::memory_order_release); }
+  void set_strength(float strength) noexcept { strength_.set_target(strength); }
+
+  bool settled() const noexcept override { return strength_.settled(); }
+  void settle() noexcept override { strength_.settle_immediate(); }
 
   void process(const Block& block) noexcept override {
-    const float strength = strength_.load(std::memory_order_acquire);
-    if (strength <= 0.0f || block.channel_count < 2) return;
+    if (strength_.settled() && strength_.value() <= 0.0f) return;
+    if (block.channel_count < 2) return;
 
     float* left = block.channels[0];
     float* right = block.channels[1];
-    const float mix = strength * kMaxMix;
-    const float keep = 1.0f - mix;
     const double alpha = alpha_;
     double lp_l = lp_l_;
     double lp_r = lp_r_;
+    bool smooth = !strength_.settled();
 
     for (int i = 0; i < block.frames; ++i) {
+      const float strength = smooth ? strength_.advance() : strength_.value();
+      const float mix = strength * kMaxMix;
+      const float keep = 1.0f - mix;
       const float l = left[i];
       const float r = right[i];
       // 先更新对侧的低通状态，再用它混音：因果、无额外延迟。
@@ -57,7 +64,7 @@ class CrossfeedModule final : public Module {
   }
 
  private:
-  std::atomic<float> strength_{0.0f};
+  rt::SmoothedValue strength_{0.0f};
   double alpha_{0.0};
   double lp_l_{0.0};
   double lp_r_{0.0};

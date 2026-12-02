@@ -23,6 +23,14 @@ Prescription sanitized(const Prescription& in) noexcept {
   out.treble_db = clamp_finite(out.treble_db, -12.0f, 12.0f, 0.0f);
   out.crossfeed = clamp_finite(out.crossfeed, 0.0f, 1.0f, 0.0f);
 
+  // 限幅 / 响度 / 声道矩阵 / 抖动
+  out.limiter_threshold_db = clamp_finite(out.limiter_threshold_db, -12.0f, 0.0f, -1.0f);
+  out.loudness_amount = clamp_finite(out.loudness_amount, 0.0f, 1.0f, 0.0f);
+  out.balance = clamp_finite(out.balance, -1.0f, 1.0f, 0.0f);
+  if (static_cast<std::uint8_t>(out.mono_mode) > static_cast<std::uint8_t>(MonoMode::kRight)) {
+    out.mono_mode = MonoMode::kStereo;
+  }
+
   if (out.peq_count > kMaxPeqBands) out.peq_count = kMaxPeqBands;
   for (int i = 0; i < out.peq_count; ++i) {
     PeqBand& band = out.peq[i];

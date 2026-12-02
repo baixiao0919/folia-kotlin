@@ -1,31 +1,36 @@
 #include "dsp/registry.h"
 
 #include "dsp/modules/crossfeed.h"
+#include "dsp/modules/dither.h"
 #include "dsp/modules/gain.h"
+#include "dsp/modules/limiter.h"
+#include "dsp/modules/loudness.h"
+#include "dsp/modules/matrix.h"
 #include "dsp/modules/peq.h"
 #include "dsp/modules/tone.h"
 #include "dsp/modules/width.h"
 
 namespace folia::dsp {
 
-// 信号链顺序（8.3）：源分析 → RG → preamp → FIR → PEQ → Crossfeed → 空间 → 音调 → 响度 …
-// 阶段 1 落地的四节用 [x] 标出；其余节按同一方式插入对应位置即可。
+// 信号链顺序（报告 §8.3）：
+//   RG → preamp → FIR → PEQ → Crossfeed → 空间(width) → 音调(tone) → 响度 → 矩阵 → 限幅 → 抖动
+// 每一节都遵循同一注册范式：create / configure / is_neutral 三件事外置在 spec 里，
+// 模块本身不知道邻居、不知道 sink、不知道 UI。新增一节 = 加一个 .cc + 这里加一行。
+// dither 固定在最后一节（紧贴量化）：后面的模块会放大注入的噪声，故它必须是链尾。
 const std::vector<ModuleSpec>& registry() {
   static const std::vector<ModuleSpec> kSpecs = {
-      // [x] ReplayGain
       {"rg", make_gain, gain_configure_replay_gain, gain_neutral_replay_gain},
-      // [x] 前级增益
       {"preamp", make_gain, gain_configure_preamp, gain_neutral_preamp},
-      // [ ] FIR 卷积（固有延迟，插入此处）
-      // [x] PEQ
+      // [ ] FIR 卷积（固有延迟，预留插入点）
       {"peq", make_peq, peq_configure, peq_neutral},
-      // [x] Crossfeed（阶段 3）
       {"crossfeed", make_crossfeed, crossfeed_configure, crossfeed_neutral},
-      // [x] 空间：宽度（更完整的空间处理后续并入同一节）
       {"width", make_width, width_configure, width_neutral},
-      // [x] 音调：低频/高频 shelf（阶段 3）
       {"tone", make_tone, tone_configure, tone_neutral},
-      // [ ] 响度 / 矩阵 / 限幅 / dither
+      // 阶段 4 收口新增的调音链缺口（报告 §9A.3）
+      {"loudness", make_loudness, loudness_configure, loudness_neutral},
+      {"matrix", make_matrix, matrix_configure, matrix_neutral},
+      {"limiter", make_limiter, limiter_configure, limiter_neutral},
+      {"dither", make_dither, dither_configure, dither_neutral},  // 必须是链尾
   };
   return kSpecs;
 }

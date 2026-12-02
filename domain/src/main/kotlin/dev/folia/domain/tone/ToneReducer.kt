@@ -51,6 +51,27 @@ object ToneReducer {
             current.copy(crossfeed = clampFinite(edit.amount, ToneLimits.CROSSFEED, 0f)),
         )
 
+        is ToneEdit.SetLimiterEnabled -> tuning(current, current.copy(limiterEnabled = edit.enabled))
+
+        is ToneEdit.SetLimiterThresholdDb -> tuning(
+            current,
+            current.copy(limiterThresholdDb = clampFinite(edit.db, ToneLimits.LIMITER_THRESHOLD_DB, -1f)),
+        )
+
+        is ToneEdit.SetLoudnessAmount -> tuning(
+            current,
+            current.copy(loudnessAmount = clampFinite(edit.amount, ToneLimits.LOUDNESS_AMOUNT, 0f)),
+        )
+
+        is ToneEdit.SetMonoMode -> tuning(current, current.copy(monoMode = edit.mode))
+
+        is ToneEdit.SetBalance -> tuning(
+            current,
+            current.copy(balance = clampFinite(edit.value, ToneLimits.BALANCE, 0f)),
+        )
+
+        is ToneEdit.SetDitherEnabled -> tuning(current, current.copy(ditherEnabled = edit.enabled))
+
         is ToneEdit.ApplyPreset -> applyPreset(edit.preset)
 
         is ToneEdit.SetBandEnabled -> tuning(
@@ -132,6 +153,12 @@ object ToneReducer {
         bassDb = clampFinite(p.bassDb, ToneLimits.BASS_DB, 0f),
         trebleDb = clampFinite(p.trebleDb, ToneLimits.TREBLE_DB, 0f),
         crossfeed = clampFinite(p.crossfeed, ToneLimits.CROSSFEED, 0f),
+        limiterEnabled = p.limiterEnabled,
+        limiterThresholdDb = clampFinite(p.limiterThresholdDb, ToneLimits.LIMITER_THRESHOLD_DB, -1f),
+        loudnessAmount = clampFinite(p.loudnessAmount, ToneLimits.LOUDNESS_AMOUNT, 0f),
+        monoMode = p.monoMode,
+        balance = clampFinite(p.balance, ToneLimits.BALANCE, 0f),
+        ditherEnabled = p.ditherEnabled,
         peq = p.peq.take(ToneLimits.MAX_PEQ_BANDS).map { band ->
             band.copy(
                 freqHz = clampFinite(band.freqHz, ToneLimits.BAND_FREQ_HZ, 1000f),

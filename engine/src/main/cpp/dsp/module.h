@@ -34,6 +34,15 @@ class Module {
   // 自身固有延迟（FIR/FFT 类模块 > 0），供全链延迟补偿
   virtual int latency_samples() const noexcept = 0;
 
+  // 参数平滑是否收敛。默认 true（无平滑需求的模块不用覆盖）。
+  // Chain 在旁路切换时会用它：目标中性但尚未收敛的模块仍需 process 完这一小段渐出，
+  // 否则从中性关闭的瞬间会突变——这是消除咔哒声的关键一环。
+  virtual bool settled() const noexcept { return true; }
+
+  // 控制线程：模块从旁路态首次激活时，令平滑器立即对齐目标，避免启动渐变残留。
+  // 无平滑需求的模块默认空实现。
+  virtual void settle() noexcept {}
+
   // 音频线程：就地处理
   virtual void process(const Block& block) noexcept = 0;
 };

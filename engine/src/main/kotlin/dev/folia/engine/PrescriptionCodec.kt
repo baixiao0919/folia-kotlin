@@ -7,7 +7,7 @@ import dev.folia.domain.model.Prescription
  * Prescription → protobuf(proto3) 线格式。
  *
  * 与 C++ 侧 `model/prescription_codec.cc`、契约 `engine/proto/prescription.proto`
- * 三处必须保持同一套字段号。字段号在此写死（1..9），任何重编号都要同时改三方；
+ * 三处必须保持同一套字段号。字段号在此写死（1..15），任何重编号都要同时改三方；
  * C++ 单测 `prescription_codec_reads_wire_by_proto_field_numbers` 是这道契约的闸。
  *
  * 只做编码：解码只在引擎侧发生（音频线程永远不解析字节），
@@ -34,6 +34,12 @@ internal object PrescriptionCodec {
         out.fixed32Field(FIELD_BASS_DB, prescription.bassDb)
         out.fixed32Field(FIELD_TREBLE_DB, prescription.trebleDb)
         out.fixed32Field(FIELD_CROSSFEED, prescription.crossfeed)
+        out.varintField(FIELD_LIMITER_ENABLED, if (prescription.limiterEnabled) 1L else 0L)
+        out.fixed32Field(FIELD_LIMITER_THRESHOLD_DB, prescription.limiterThresholdDb)
+        out.fixed32Field(FIELD_LOUDNESS_AMOUNT, prescription.loudnessAmount)
+        out.varintField(FIELD_MONO_MODE, prescription.monoMode.ordinal.toLong())
+        out.fixed32Field(FIELD_BALANCE, prescription.balance)
+        out.varintField(FIELD_DITHER_ENABLED, if (prescription.ditherEnabled) 1L else 0L)
         return out.toByteArray()
     }
 
@@ -57,6 +63,12 @@ internal object PrescriptionCodec {
     private const val FIELD_BASS_DB = 7
     private const val FIELD_TREBLE_DB = 8
     private const val FIELD_CROSSFEED = 9
+    private const val FIELD_LIMITER_ENABLED = 10
+    private const val FIELD_LIMITER_THRESHOLD_DB = 11
+    private const val FIELD_LOUDNESS_AMOUNT = 12
+    private const val FIELD_MONO_MODE = 13
+    private const val FIELD_BALANCE = 14
+    private const val FIELD_DITHER_ENABLED = 15
 
     // PeqBand 内部字段号
     private const val BAND_TYPE = 1

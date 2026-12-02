@@ -43,6 +43,9 @@ class Chain {
     ModuleSpec spec;
     std::unique_ptr<Module> module;
     std::atomic<bool> bypass{true};
+    // 目标是否中性：与 bypass 区分开。bypass 会在渐出期间被临时清掉，
+    // 而 target_neutral 记录配方意图，收敛后据此恢复旁路。
+    bool target_neutral{true};
   };
 
   // Entry 内含 atomic（不可移动），故用指针容器：构建后结构不再变化

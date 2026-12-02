@@ -1,6 +1,7 @@
 package dev.folia.engine
 
 import dev.folia.domain.model.FilterType
+import dev.folia.domain.model.MonoMode
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import org.junit.Assert.assertEquals
@@ -26,6 +27,12 @@ class PrescriptionCodecTest {
             bassDb = -4f,
             trebleDb = 3f,
             crossfeed = 0.5f,
+            limiterEnabled = true,
+            limiterThresholdDb = -3.5f,
+            loudnessAmount = 0.7f,
+            monoMode = MonoMode.LEFT,
+            balance = -0.4f,
+            ditherEnabled = true,
         )
         val fields = parse(PrescriptionCodec.encode(p))
 
@@ -35,6 +42,12 @@ class PrescriptionCodecTest {
         assertEquals(-4f, fields.fixed32(7)!!, 1e-6f)    // bass_db
         assertEquals(3f, fields.fixed32(8)!!, 1e-6f)     // treble_db
         assertEquals(0.5f, fields.fixed32(9)!!, 1e-6f)   // crossfeed
+        assertEquals(1L, fields.varint(10)!!)            // limiter_enabled
+        assertEquals(-3.5f, fields.fixed32(11)!!, 1e-6f) // limiter_threshold_db
+        assertEquals(0.7f, fields.fixed32(12)!!, 1e-6f)  // loudness_amount
+        assertEquals(MonoMode.LEFT.ordinal.toLong(), fields.varint(13)!!) // mono_mode
+        assertEquals(-0.4f, fields.fixed32(14)!!, 1e-6f) // balance
+        assertEquals(1L, fields.varint(15)!!)            // dither_enabled
         assertEquals(0L, fields.varint(2)!!)             // passthrough = false
     }
 

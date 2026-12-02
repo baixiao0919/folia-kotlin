@@ -45,16 +45,24 @@ folia::model::Prescription neutral_but_enabled() {
 
 TEST(registry_order_is_single_source_of_truth) {
   const auto& specs = folia::dsp::registry();
-  CHECK_EQ(specs.size(), std::size_t{6});
+  CHECK_EQ(specs.size(), std::size_t{10});
   CHECK_EQ(std::string(specs[0].id), std::string("rg"));
   CHECK_EQ(std::string(specs[1].id), std::string("preamp"));
   CHECK_EQ(std::string(specs[2].id), std::string("peq"));
   CHECK_EQ(std::string(specs[3].id), std::string("crossfeed"));
   CHECK_EQ(std::string(specs[4].id), std::string("width"));
   CHECK_EQ(std::string(specs[5].id), std::string("tone"));
+  CHECK_EQ(std::string(specs[6].id), std::string("loudness"));
+  CHECK_EQ(std::string(specs[7].id), std::string("matrix"));
+  CHECK_EQ(std::string(specs[8].id), std::string("limiter"));
+  CHECK_EQ(std::string(specs[9].id), std::string("dither"));
   CHECK(folia::dsp::find_spec("peq") != nullptr);
   CHECK(folia::dsp::find_spec("crossfeed") != nullptr);
   CHECK(folia::dsp::find_spec("tone") != nullptr);
+  CHECK(folia::dsp::find_spec("loudness") != nullptr);
+  CHECK(folia::dsp::find_spec("matrix") != nullptr);
+  CHECK(folia::dsp::find_spec("limiter") != nullptr);
+  CHECK(folia::dsp::find_spec("dither") != nullptr);
   CHECK(folia::dsp::find_spec("nope") == nullptr);
 }
 
@@ -200,7 +208,7 @@ TEST(chain_reports_zero_latency_for_non_delaying_modules) {
   p.crossfeed = 0.5f;
   chain.apply(p);
   CHECK_EQ(chain.latency_samples(), 0);
-  CHECK_EQ(chain.size(), std::size_t{6});
+  CHECK_EQ(chain.size(), std::size_t{10});
 }
 
 TEST(tone_gains_are_bit_transparent_at_zero) {
@@ -309,4 +317,215 @@ TEST(tone_survives_extreme_gains_without_nan) {
     CHECK(std::isfinite(test.left[i]));
     CHECK(std::isfinite(test.right[i]));
   }
+}
+
+// ---------------------------------------------------------------------------
+// 阶段 4 收口新增：限幅 / 响度 / 矩阵 / 抖动 / 参数平滑
+// ---------------------------------------------------------------------------
+
+TEST(new_modules_are_bit_transparent_when_neutral) {
+  // 所有新模块都中性时，整链必须逐位直通（透明确认，防止"悄悄染色"）。
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  chain.apply(p);
+
+  Stereo test;
+  const auto before_left = test.left;
+  const auto before_right = test.right;
+  chain.process(test.block());
+  CHECK(identical(before_left, test.left));
+  CHECK(identical(before_right, test.right));
+  CHECK_EQ(chain.active_modules(), 0);
+}
+
+TEST(limiter_clamps_peaks_above_threshold) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.limiter_enabled = true;
+  p.limiter_threshold_db = -6.0f;  // 阈值 ≈ 0.501
+  chain.apply(p);
+
+  Stereo test;
+  std::fill(test.left.begin(), test.left.end(), 2.0f);   // 远超阈值
+  std::fill(test.right.begin(), test.right.end(), -2.0f);
+  chain.process(test.block());
+  chain.process(test.block());  // 第二块包络已收紧
+
+  // 稳态下输出幅度不得超过阈值太多（attack 1ms，256 帧≈5.3ms 已收敛）
+  for (int i = 128; i < kFrames; ++i) {
+    CHECK(std::abs(test.left[i]) <= 0.55f);
+    CHECK(std::abs(test.right[i]) <= 0.55f);
+    CHECK(std::isfinite(test.left[i]));
+  }
+  CHECK_EQ(chain.active_modules(), 1);
+}
+
+TEST(limiter_leaves_quiet_signal_untouched) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.limiter_enabled = true;
+  p.limiter_threshold_db = -1.0f;
+  chain.apply(p);
+
+  Stereo test;  // 原始信号幅度 <= 0.5，低于阈值
+  const auto before = test.left;
+  chain.process(test.block());
+  // 未超阈值时近乎不变：包络快速收敛到 1.0
+  CHECK_NEAR(test.left[200], before[200], 0.02);
+}
+
+TEST(loudness_changes_signal_and_is_transparent_at_zero) {
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.loudness_amount = 1.0f;
+    chain.apply(p);
+    Stereo test;
+    const auto before = test.left;
+    chain.process(test.block());
+    CHECK(!identical(before, test.left));
+    CHECK_EQ(chain.active_modules(), 1);
+  }
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.loudness_amount = 0.0f;
+    chain.apply(p);
+    Stereo test;
+    const auto before = test.left;
+    chain.process(test.block());
+    CHECK(identical(before, test.left));
+    CHECK_EQ(chain.active_modules(), 0);
+  }
+}
+
+TEST(matrix_mono_merges_channels) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.mono_mode = folia::model::MonoMode::kMono;
+  chain.apply(p);
+
+  Stereo test;
+  // 构造左右不同的信号：单声道后两路必须相等
+  for (int i = 0; i < kFrames; ++i) {
+    test.left[i] = 0.8f;
+    test.right[i] = 0.2f;
+  }
+  // 首次激活会 settle 立即对齐目标，无渐变
+  chain.process(test.block());
+  for (int i = 0; i < kFrames; ++i) {
+    CHECK_NEAR(test.left[i], 0.5f, 1e-5);
+    CHECK_NEAR(test.right[i], 0.5f, 1e-5);
+  }
+  CHECK_EQ(chain.active_modules(), 1);
+}
+
+TEST(matrix_pan_left_silences_right) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.mono_mode = folia::model::MonoMode::kLeft;
+  chain.apply(p);
+
+  Stereo test;
+  chain.process(test.block());
+  for (int i = 0; i < kFrames; ++i) {
+    CHECK_NEAR(test.right[i], 0.0f, 1e-6);  // 仅左：右路静音
+    CHECK(std::isfinite(test.left[i]));
+  }
+}
+
+TEST(matrix_balance_is_transparent_at_zero) {
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.balance = 0.0f;
+  chain.apply(p);
+  Stereo test;
+  const auto before_left = test.left;
+  const auto before_right = test.right;
+  chain.process(test.block());
+  CHECK(identical(before_left, test.left));
+  CHECK(identical(before_right, test.right));
+  CHECK_EQ(chain.active_modules(), 0);
+}
+
+TEST(dither_adds_noise_and_is_transparent_when_off) {
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.dither_enabled = true;
+    chain.apply(p);
+    Stereo test;
+    std::fill(test.left.begin(), test.left.end(), 0.0f);
+    std::fill(test.right.begin(), test.right.end(), 0.0f);
+    chain.process(test.block());
+    bool has_energy = false;
+    for (float s : test.left) {
+      if (s != 0.0f) has_energy = true;
+      CHECK(std::abs(s) <= 2.0f / 32768.0f);  // TPDF 幅度不超过 ±1 LSB
+    }
+    CHECK(has_energy);
+    CHECK_EQ(chain.active_modules(), 1);
+  }
+  {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    chain.apply(neutral_but_enabled());
+    Stereo test;
+    const auto before = test.left;
+    chain.process(test.block());
+    CHECK(identical(before, test.left));
+  }
+}
+
+TEST(gain_change_ramps_smoothly_no_click) {
+  // 验证平滑：激活中的模块改增益时，输出是渐进的，而非块边界突变。
+  folia::dsp::Chain chain;
+  chain.prepare(kSampleRate, 2);
+  auto p = neutral_but_enabled();
+  p.preamp_db = 6.0f;
+  chain.apply(p);
+  // 先让首次激活 settle 到位
+  Stereo warm;
+  chain.process(warm.block());
+
+  // 现在把增益从 +6dB 拉回中性（目标旁路），观察渐出而非瞬间跳变。
+  chain.apply(neutral_but_enabled());
+  Stereo test;
+  std::fill(test.left.begin(), test.left.end(), 1.0f);
+  std::fill(test.right.begin(), test.right.end(), 1.0f);
+  chain.process(test.block());
+
+  // 渐出起点应接近旧增益(~2.0)，块内逐步下降，块末仍大于 1（说明是渐变而非瞬切）
+  CHECK(test.left[0] > test.left[kFrames - 1]);  // 单调下降
+  CHECK(test.left[0] > 1.5f);                    // 起点还没到中性
+  CHECK(test.left[kFrames - 1] > 1.0f);          // 一个块内未完全归位
+}
+
+TEST(loudness_amount_scales_compensation_proportionally) {
+  // 半强度与满强度的输出抬升应不同（防止把 amount 当成布尔开关）。
+  float half_peak = 0.0f;
+  float full_peak = 0.0f;
+  for (float amount : {0.5f, 1.0f}) {
+    folia::dsp::Chain chain;
+    chain.prepare(kSampleRate, 2);
+    auto p = neutral_but_enabled();
+    p.loudness_amount = amount;
+    chain.apply(p);
+    Stereo test;
+    chain.process(test.block());
+    float peak = 0.0f;
+    for (float s : test.left) peak = std::max(peak, std::abs(s));
+    if (amount < 1.0f) half_peak = peak; else full_peak = peak;
+  }
+  CHECK(full_peak > half_peak);  // 满强度抬升更多
+  CHECK(half_peak > 0.0f);
 }

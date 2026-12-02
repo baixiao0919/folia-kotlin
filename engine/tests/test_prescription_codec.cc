@@ -16,6 +16,7 @@
 namespace {
 
 using folia::model::FilterType;
+using folia::model::MonoMode;
 using folia::model::PeqBand;
 using folia::model::Prescription;
 
@@ -29,6 +30,12 @@ Prescription make_full() {
   p.bass_db = -3.5f;
   p.treble_db = 2.25f;
   p.crossfeed = 0.6f;
+  p.limiter_enabled = true;
+  p.limiter_threshold_db = -3.25f;
+  p.loudness_amount = 0.65f;
+  p.mono_mode = MonoMode::kLeft;
+  p.balance = -0.4f;
+  p.dither_enabled = true;
   p.peq_count = 3;
   p.peq[0] = PeqBand{FilterType::kPeak, true, 120.0f, 4.5f, 1.1f};
   p.peq[1] = PeqBand{FilterType::kHighShelf, true, 8000.0f, -2.0f, 0.707f};
@@ -104,6 +111,19 @@ std::vector<std::uint8_t> manual_wire() {
 
   put_tag(out, 9, kFixed32);  // crossfeed = 0.5
   put_f32(out, 0.5f);
+
+  put_tag(out, 10, kVarint);  // limiter_enabled = true
+  put_varint(out, 1);
+  put_tag(out, 11, kFixed32);  // limiter_threshold_db = -2.0
+  put_f32(out, -2.0f);
+  put_tag(out, 12, kFixed32);  // loudness_amount = 0.75
+  put_f32(out, 0.75f);
+  put_tag(out, 13, kVarint);  // mono_mode = RIGHT (3)
+  put_varint(out, 3);
+  put_tag(out, 14, kFixed32);  // balance = 0.5
+  put_f32(out, 0.5f);
+  put_tag(out, 15, kVarint);  // dither_enabled = true
+  put_varint(out, 1);
   return out;
 }
 
@@ -135,6 +155,12 @@ TEST(prescription_codec_reads_wire_by_proto_field_numbers) {
   CHECK_NEAR(decoded.bass_db, -4.0f, 1e-6);
   CHECK_NEAR(decoded.treble_db, 3.0f, 1e-6);
   CHECK_NEAR(decoded.crossfeed, 0.5f, 1e-6);
+  CHECK(decoded.limiter_enabled);
+  CHECK_NEAR(decoded.limiter_threshold_db, -2.0f, 1e-6);
+  CHECK_NEAR(decoded.loudness_amount, 0.75f, 1e-6);
+  CHECK(decoded.mono_mode == MonoMode::kRight);
+  CHECK_NEAR(decoded.balance, 0.5f, 1e-6);
+  CHECK(decoded.dither_enabled);
   CHECK_EQ(static_cast<int>(decoded.peq_count), 1);
   CHECK(decoded.peq[0].type == FilterType::kHighShelf);
   CHECK(decoded.peq[0].enabled);
@@ -156,6 +182,13 @@ TEST(prescription_codec_absent_fields_keep_neutral_defaults) {
   CHECK_NEAR(decoded.width, 1.0f, 1e-6);
   CHECK_NEAR(decoded.preamp_db, 0.0f, 1e-6);
   CHECK_EQ(static_cast<int>(decoded.peq_count), 0);
+  // 新增字段缺省也必须是中性（向前兼容：旧字节流读出新配方不染色）
+  CHECK(!decoded.limiter_enabled);
+  CHECK_NEAR(decoded.limiter_threshold_db, -1.0f, 1e-6);
+  CHECK_NEAR(decoded.loudness_amount, 0.0f, 1e-6);
+  CHECK(decoded.mono_mode == MonoMode::kStereo);
+  CHECK_NEAR(decoded.balance, 0.0f, 1e-6);
+  CHECK(!decoded.dither_enabled);
 }
 
 TEST(prescription_codec_skips_unknown_fields) {
@@ -199,24 +232,34 @@ TEST(prescription_codec_caps_oversized_band_count) {
 }
 
 TEST(prescription_codec_rejects_truncated_payload) {
-  const Prescription original = make_full();
-  const std::vector<std::uint8_t> bytes = folia::model::encode_prescription(original);
-  CHECK(bytes.size() > 4);
+  // 截在 replay_gain_db（field 3, fixed32）的 4 字节中间：
+  // 只发 tag + 2 字节，解码器读 fixed32 时必须判定越界并拒绝。
+  std::vector<std::uint8_t> bytes;
+  put_tag(bytes, 3, kFixed32);
+  bytes.push_back(0x00);
+  bytes.push_back(0x00);
 
   Prescription decoded;
-  CHECK(!folia::model::decode_prescription(bytes.data(), bytes.size() - 2, decoded));
+  CHECK(!folia::model::decode_prescription(bytes.data(), bytes.size(), decoded));
 }
 
 TEST(prescription_codec_writes_float_little_endian) {
-  // crossfeed 是最后写入的字段（field 9, fixed32）；1.0f 的 IEEE 位是 0x3F800000，
-  // 小端落盘即 00 00 80 3F。这条锁住字节序，避免换平台后二进制不兼容。
+  // crossfeed（field 9, fixed32）的 1.0f IEEE 位是 0x3F800000，小端即 00 00 80 3F。
+  // 按字段号扫描定位，而不是假设它在字节流末尾——末尾字段可能随配方扩展而改变。
   Prescription p;
   p.crossfeed = 1.0f;
   const std::vector<std::uint8_t> bytes = folia::model::encode_prescription(p);
-  CHECK(bytes.size() >= 4);
-  const std::size_t n = bytes.size();
-  CHECK_EQ(bytes[n - 4], std::uint8_t{0x00});
-  CHECK_EQ(bytes[n - 3], std::uint8_t{0x00});
-  CHECK_EQ(bytes[n - 2], std::uint8_t{0x80});
-  CHECK_EQ(bytes[n - 1], std::uint8_t{0x3F});
+  bool found = false;
+  for (std::size_t i = 0; i + 4 < bytes.size(); ++i) {
+    const std::uint64_t key = bytes[i];
+    if (key == ((9u << 3) | kFixed32)) {
+      CHECK_EQ(bytes[i + 1], std::uint8_t{0x00});
+      CHECK_EQ(bytes[i + 2], std::uint8_t{0x00});
+      CHECK_EQ(bytes[i + 3], std::uint8_t{0x80});
+      CHECK_EQ(bytes[i + 4], std::uint8_t{0x3F});
+      found = true;
+      break;
+    }
+  }
+  CHECK(found);
 }

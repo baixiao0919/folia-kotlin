@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.folia.domain.model.FilterType
+import dev.folia.domain.model.MonoMode
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.ToneEdit
@@ -108,7 +109,94 @@ internal fun AdvancedTonePanel(
                 BandEditor(index = index, band = band, onEdit = onEdit)
             }
         }
+
+        // ---- 输出保护与空间处理（报告 §9A.3 调音链剩余缺口）----
+        ToneSection(
+            title = "响度补偿",
+            supporting = "小音量下提升高/低频，补偿人耳等响曲线的听感塌陷；0 为关闭。",
+        ) {
+            ToneSliderRow(
+                label = "强度",
+                valueText = formatPercent((prescription.loudnessAmount * 100f).roundToInt()),
+                value = prescription.loudnessAmount,
+                valueRange = ToneLimits.LOUDNESS_AMOUNT,
+                onChange = { onEdit(ToneEdit.SetLoudnessAmount(it)) },
+            )
+        }
+
+        ToneSection(
+            title = "声道矩阵",
+            supporting = "单声道/仅左/仅右用于特定听音场景；平衡调整左右声像，0 为居中。",
+        ) {
+            MonoModeSelector(
+                current = prescription.monoMode,
+                onSelect = { onEdit(ToneEdit.SetMonoMode(it)) },
+            )
+            ToneSliderRow(
+                label = "左右平衡",
+                valueText = formatBalance(prescription.balance),
+                value = prescription.balance,
+                valueRange = ToneLimits.BALANCE,
+                onChange = { onEdit(ToneEdit.SetBalance(it)) },
+            )
+        }
+
+        ToneSection(
+            title = "输出保护",
+            supporting = "限幅防止 EQ + 前级增益叠加削波；抖动打散 16-bit 量化失真。",
+        ) {
+            ToneToggleRow(
+                title = "真峰限幅",
+                supporting = "峰值超过阈值时自动衰减，避免削波爆音。",
+                checked = prescription.limiterEnabled,
+                onCheckedChange = { onEdit(ToneEdit.SetLimiterEnabled(it)) },
+            )
+            if (prescription.limiterEnabled) {
+                ToneSliderRow(
+                    label = "限幅阈值",
+                    valueText = formatDb(prescription.limiterThresholdDb),
+                    value = prescription.limiterThresholdDb,
+                    valueRange = ToneLimits.LIMITER_THRESHOLD_DB,
+                    onChange = { onEdit(ToneEdit.SetLimiterThresholdDb(it)) },
+                )
+            }
+            ToneToggleRow(
+                title = "抖动 (Dither)",
+                supporting = "链尾注入极微弱噪声，减少低音量下的量化失真。",
+                checked = prescription.ditherEnabled,
+                onCheckedChange = { onEdit(ToneEdit.SetDitherEnabled(it)) },
+            )
+        }
     }
+}
+
+/** 声道模式选择：用一行按钮表达四种模式，避免引入额外的下拉菜单依赖。 */
+@Composable
+private fun MonoModeSelector(
+    current: MonoMode,
+    onSelect: (MonoMode) -> Unit,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        MonoMode.entries.forEach { mode ->
+            TextButton(
+                onClick = { onSelect(mode) },
+                enabled = mode != current,
+            ) { Text(modeLabel(mode)) }
+        }
+    }
+}
+
+private fun modeLabel(mode: MonoMode): String = when (mode) {
+    MonoMode.STEREO -> "立体声"
+    MonoMode.MONO -> "单声道"
+    MonoMode.LEFT -> "仅左"
+    MonoMode.RIGHT -> "仅右"
+}
+
+private fun formatBalance(value: Float): String = when {
+    value == 0f -> "居中"
+    value < 0f -> "左 ${(kotlin.math.abs(value) * 100f).roundToInt()}%"
+    else -> "右 ${(value * 100f).roundToInt()}%"
 }
 
 @Composable

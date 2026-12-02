@@ -22,6 +22,15 @@ enum class FilterType : std::uint8_t {
   kHighPass = 4,
 };
 
+// 声道矩阵模式（与 proto/Kotlin 的数值一一对应）。
+// kStereo 为中性；其余模式把两路重排/合并，用于单声道听音与左右平衡。
+enum class MonoMode : std::uint8_t {
+  kStereo = 0,
+  kMono = 1,
+  kLeft = 2,
+  kRight = 3,
+};
+
 inline constexpr int kMaxPeqBands = 10;
 
 struct PeqBand {
@@ -40,10 +49,22 @@ struct Prescription {
   // 原声直通：整链不参与，逐位等于输入（8C.2 第一条）
   bool passthrough{true};
 
+  // 开关类字段聚在一起，减少结构体 padding（快照要跨 RT 边界拷贝）
+  bool limiter_enabled{false};   // 真峰限幅：关闭为中性
+  bool dither_enabled{false};    // TPDF 抖动：关闭为中性
+
   float replay_gain_db{0.0f};
   float preamp_db{0.0f};
 
+  // 限幅阈值（dBFS）：默认 -1 dB，仅 limiter_enabled 时生效
+  float limiter_threshold_db{-1.0f};
+  // 响度补偿强度 0..1：0 为中性（等响曲线提升高/低频）
+  float loudness_amount{0.0f};
+  // 左右平衡 -1(全左)..+1(全右)：0 为中性
+  float balance{0.0f};
+
   std::uint8_t peq_count{0};
+  MonoMode mono_mode{MonoMode::kStereo};  // 声道矩阵：kStereo 为中性
   PeqBand peq[kMaxPeqBands]{};
 
   // 立体声宽度：1.0 为中性（M/S 等价于直通）

@@ -183,6 +183,24 @@ std::vector<std::uint8_t> encode_prescription(const Prescription& in) {
   put_tag(out, 9, kFixed32);
   put_fixed32(out, in.crossfeed);
 
+  put_tag(out, 10, kVarint);
+  put_varint(out, in.limiter_enabled ? 1 : 0);
+
+  put_tag(out, 11, kFixed32);
+  put_fixed32(out, in.limiter_threshold_db);
+
+  put_tag(out, 12, kFixed32);
+  put_fixed32(out, in.loudness_amount);
+
+  put_tag(out, 13, kVarint);
+  put_varint(out, static_cast<std::uint8_t>(in.mono_mode));
+
+  put_tag(out, 14, kFixed32);
+  put_fixed32(out, in.balance);
+
+  put_tag(out, 15, kVarint);
+  put_varint(out, in.dither_enabled ? 1 : 0);
+
   return out;
 }
 
@@ -245,6 +263,38 @@ bool decode_prescription(const std::uint8_t* data, std::size_t size, Prescriptio
       }
       case 9: {
         if (!read_fixed32(data, size, pos, out.crossfeed)) return false;
+        break;
+      }
+      case 10: {
+        std::uint64_t value = 0;
+        if (!read_varint(data, size, pos, value)) return false;
+        out.limiter_enabled = value != 0;
+        break;
+      }
+      case 11: {
+        if (!read_fixed32(data, size, pos, out.limiter_threshold_db)) return false;
+        break;
+      }
+      case 12: {
+        if (!read_fixed32(data, size, pos, out.loudness_amount)) return false;
+        break;
+      }
+      case 13: {
+        std::uint64_t value = 0;
+        if (!read_varint(data, size, pos, value)) return false;
+        if (value <= static_cast<std::uint64_t>(MonoMode::kRight)) {
+          out.mono_mode = static_cast<MonoMode>(static_cast<std::uint8_t>(value));
+        }
+        break;
+      }
+      case 14: {
+        if (!read_fixed32(data, size, pos, out.balance)) return false;
+        break;
+      }
+      case 15: {
+        std::uint64_t value = 0;
+        if (!read_varint(data, size, pos, value)) return false;
+        out.dither_enabled = value != 0;
         break;
       }
       default:

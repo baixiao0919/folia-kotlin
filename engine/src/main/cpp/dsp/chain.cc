@@ -27,16 +27,31 @@ void Chain::reset() noexcept {
 void Chain::apply(const model::Prescription& prescription) noexcept {
   for (auto& entry : entries_) {
     const bool neutral = entry->spec.is_neutral(prescription);
-    // 先把新系数写好，再放行——音频线程绝不会看到"已放行但系数还是旧的"。
-    if (!neutral) entry->spec.configure(*entry->module, prescription);
-    entry->bypass.store(neutral, std::memory_order_release);
+    const bool was_bypassed = entry->bypass.load(std::memory_order_acquire);
+    entry->target_neutral = neutral;
+
+    // 无论中性与否都要 configure：带平滑的模块需要把"目标"设成中性值才能渐出。
+    // 对无平滑需求的模块，configure 是幂等且便宜的（写系数/写标量）。
+    // 先把新目标写好，再决定是否放行——音频线程绝不会看到"已放行但目标还是旧的"。
+    entry->spec.configure(*entry->module, prescription);
+
+    if (neutral) {
+      // 目标中性：收敛后立即旁路（逐位透明）；未收敛则保持放行，让 process 跑完渐出。
+      if (entry->module->settled()) {
+        entry->bypass.store(true, std::memory_order_release);
+      }
+    } else {
+      // 从旁路态首次激活：跳过渐变残留，直接对齐目标（保证启动不拖沓、测试可复现）。
+      if (was_bypassed) entry->module->settle();
+      entry->bypass.store(false, std::memory_order_release);
+    }
   }
   master_bypass_.store(prescription.passthrough, std::memory_order_release);
 
   int total_latency = 0;
   if (!prescription.passthrough) {
     for (auto& entry : entries_) {
-      if (!entry->bypass.load(std::memory_order_acquire)) {
+      if (!entry->target_neutral) {
         total_latency += entry->module->latency_samples();
       }
     }
@@ -49,6 +64,10 @@ void Chain::process(const Block& block) noexcept {
   for (auto& entry : entries_) {
     if (entry->bypass.load(std::memory_order_acquire)) continue;
     entry->module->process(block);
+    // 渐出完成：恢复旁路。之后逐位直通，不再触碰 buffer。
+    if (entry->target_neutral && entry->module->settled()) {
+      entry->bypass.store(true, std::memory_order_release);
+    }
   }
 }
 

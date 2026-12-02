@@ -29,6 +29,24 @@ sealed interface ToneEdit {
     /** 交叉馈送强度 0..1。 */
     data class SetCrossfeed(val amount: Float) : ToneEdit
 
+    /** 真峰限幅开关。 */
+    data class SetLimiterEnabled(val enabled: Boolean) : ToneEdit
+
+    /** 限幅阈值 dBFS。 */
+    data class SetLimiterThresholdDb(val db: Float) : ToneEdit
+
+    /** 响度补偿强度 0..1。 */
+    data class SetLoudnessAmount(val amount: Float) : ToneEdit
+
+    /** 声道矩阵模式。 */
+    data class SetMonoMode(val mode: MonoMode) : ToneEdit
+
+    /** 左右平衡 -1..1。 */
+    data class SetBalance(val value: Float) : ToneEdit
+
+    /** TPDF 抖动开关。 */
+    data class SetDitherEnabled(val enabled: Boolean) : ToneEdit
+
     /** 套用一份出厂预设；预设也是配方，复用同一条下发/落盘路径。 */
     data class ApplyPreset(val preset: TonePreset) : ToneEdit
 

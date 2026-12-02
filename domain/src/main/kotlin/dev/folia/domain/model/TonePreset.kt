@@ -43,6 +43,19 @@ enum class TonePreset(val label: String, val prescription: Prescription) {
             peq = listOf(PeqBand(type = FilterType.PEAK, enabled = true, freqHz = 400f, gainDb = -2f, q = 0.9f)),
         ),
     ),
+
+    NIGHT(
+        "夜间轻听",
+        // 小音量场景：响度补偿找回高低频，限幅防止前级抬升削波，抖动打散量化失真。
+        Prescription(
+            passthrough = false,
+            loudnessAmount = 0.6f,
+            limiterEnabled = true,
+            limiterThresholdDb = -2f,
+            ditherEnabled = true,
+            preampDb = -3f,
+        ),
+    ),
     ;
 
     // UI 列表直接用 TonePreset.entries（Kotlin 枚举自带，声明顺序即展示顺序）。

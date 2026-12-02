@@ -26,4 +26,11 @@ object ToneLimits {
     val BAND_FREQ_HZ = 20f..20000f
     val BAND_GAIN_DB = -24f..24f
     val BAND_Q = 0.1f..18f
+
+    /** 限幅阈值 dBFS：与 C++ sanitized() 的 -12..0 一致。 */
+    val LIMITER_THRESHOLD_DB = -12f..0f
+    /** 响度补偿强度：与 C++ sanitized() 的 0..1 一致。 */
+    val LOUDNESS_AMOUNT = 0f..1f
+    /** 左右平衡：与 C++ sanitized() 的 -1..1 一致。 */
+    val BALANCE = -1f..1f
 }

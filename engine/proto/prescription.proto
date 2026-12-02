@@ -17,6 +17,14 @@ enum FilterType {
   HIGH_PASS = 4;
 }
 
+// 声道矩阵模式，与 C++ MonoMode / Kotlin MonoMode 数值一一对应
+enum MonoMode {
+  STEREO = 0;
+  MONO = 1;
+  LEFT = 2;
+  RIGHT = 3;
+}
+
 message PeqBand {
   FilterType type = 1;
   bool enabled = 2;
@@ -45,6 +53,13 @@ message Prescription {
   // 交叉馈送强度，0 中性 / 1 最强
   float crossfeed = 9;
 
-  // 预留：空间强度 / 响度 / 矩阵 / 限幅
+  // 限幅 / 响度 / 声道矩阵 / 抖动（续号，不复用）
+  bool limiter_enabled = 10;
+  float limiter_threshold_db = 11;  // dBFS，默认 -1
+  float loudness_amount = 12;       // 0..1，0 中性
+  MonoMode mono_mode = 13;          // STEREO 中性
+  float balance = 14;               // -1..1，0 中性
+  bool dither_enabled = 15;
+
   // 新增时在此续号，不要复用已废弃字段号。
 }

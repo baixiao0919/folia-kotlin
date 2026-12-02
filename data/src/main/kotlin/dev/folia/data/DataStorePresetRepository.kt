@@ -7,9 +7,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import dev.folia.domain.model.FilterType
+import dev.folia.domain.model.MonoMode
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.SchemeLibrary
@@ -69,6 +71,12 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         preferences[Keys.bassDb] = p.bassDb
         preferences[Keys.trebleDb] = p.trebleDb
         preferences[Keys.crossfeed] = p.crossfeed
+        preferences[Keys.limiterEnabled] = p.limiterEnabled
+        preferences[Keys.limiterThresholdDb] = p.limiterThresholdDb
+        preferences[Keys.loudnessAmount] = p.loudnessAmount
+        preferences[Keys.monoMode] = p.monoMode.ordinal
+        preferences[Keys.balance] = p.balance
+        preferences[Keys.ditherEnabled] = p.ditherEnabled
         preferences[Keys.peq] = encodeBands(p.peq)
     }
 
@@ -80,6 +88,12 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         bassDb = this[Keys.bassDb] ?: 0f,
         trebleDb = this[Keys.trebleDb] ?: 0f,
         crossfeed = this[Keys.crossfeed] ?: 0f,
+        limiterEnabled = this[Keys.limiterEnabled] ?: false,
+        limiterThresholdDb = this[Keys.limiterThresholdDb] ?: -1f,
+        loudnessAmount = this[Keys.loudnessAmount] ?: 0f,
+        monoMode = this[Keys.monoMode]?.let { MonoMode.entries.getOrNull(it) } ?: MonoMode.STEREO,
+        balance = this[Keys.balance] ?: 0f,
+        ditherEnabled = this[Keys.ditherEnabled] ?: false,
         peq = decodeBands(this[Keys.peq].orEmpty()),
     )
 
@@ -91,6 +105,12 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         val bassDb = floatPreferencesKey("bass_db")
         val trebleDb = floatPreferencesKey("treble_db")
         val crossfeed = floatPreferencesKey("crossfeed")
+        val limiterEnabled = booleanPreferencesKey("limiter_enabled")
+        val limiterThresholdDb = floatPreferencesKey("limiter_threshold_db")
+        val loudnessAmount = floatPreferencesKey("loudness_amount")
+        val monoMode = intPreferencesKey("mono_mode")
+        val balance = floatPreferencesKey("balance")
+        val ditherEnabled = booleanPreferencesKey("dither_enabled")
         val peq = stringPreferencesKey("peq")
 
         val schemes = stringPreferencesKey("scheme_library")
@@ -122,22 +142,43 @@ class DataStorePresetRepository(private val context: Context) : PresetRepository
         }
 
         // ---- 单配方编码：~ 作顶层分隔（与 peq 内部的 | / ; 不冲突） ----
+        // 第 1..8 段是原始格式；第 9..14 段是限幅/响度/矩阵/抖动（续写）。
+        // 旧数据只有 8 段：新段缺失时取默认值，升级不丢配置。
         // passthrough~replayGain~preamp~width~bass~treble~crossfeed~peqBands
+        //   ~limiterEnabled~limiterThreshold~loudness~monoMode~balance~ditherEnabled
 
         fun encodePrescription(p: Prescription): String = listOf(
             if (p.passthrough) 1 else 0,
             p.replayGainDb, p.preampDb, p.width, p.bassDb, p.trebleDb, p.crossfeed,
             encodeBands(p.peq),
+            if (p.limiterEnabled) 1 else 0,
+            p.limiterThresholdDb, p.loudnessAmount, p.monoMode.ordinal, p.balance,
+            if (p.ditherEnabled) 1 else 0,
         ).joinToString("~")
 
         fun decodePrescription(encoded: String): Prescription? {
             val parts = encoded.split('~')
-            if (parts.size != 8) return null
+            if (parts.size < 8) return null  // 至少要有原始 8 段
             val f = parts.slice(1..6).map { it.toFloatOrNull() ?: return null }
+            // 新段（9..14）缺省时回落到 Prescription 的中性默认值。
+            val limiterEnabled = parts.getOrNull(8)?.let { it == "1" } ?: false
+            val limiterThreshold = parts.getOrNull(9)?.toFloatOrNull()
+                ?: Prescription().limiterThresholdDb
+            val loudness = parts.getOrNull(10)?.toFloatOrNull() ?: 0f
+            val monoMode = parts.getOrNull(11)?.toIntOrNull()
+                ?.let { MonoMode.entries.getOrNull(it) } ?: MonoMode.STEREO
+            val balance = parts.getOrNull(12)?.toFloatOrNull() ?: 0f
+            val ditherEnabled = parts.getOrNull(13)?.let { it == "1" } ?: false
             return Prescription(
                 passthrough = parts[0] == "1",
                 replayGainDb = f[0], preampDb = f[1], width = f[2],
                 bassDb = f[3], trebleDb = f[4], crossfeed = f[5],
+                limiterEnabled = limiterEnabled,
+                limiterThresholdDb = limiterThreshold,
+                loudnessAmount = loudness,
+                monoMode = monoMode,
+                balance = balance,
+                ditherEnabled = ditherEnabled,
                 peq = decodeBands(parts[7]),
             )
         }

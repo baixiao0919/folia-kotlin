@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "rt/smoothed_value.h"
+
 namespace folia::dsp {
 namespace {
 
@@ -17,20 +19,32 @@ class GainModule final : public Module {
   int latency_samples() const noexcept override { return 0; }
 
   void set_db(float db) noexcept {
-    linear_.store(db_to_linear(db), std::memory_order_release);
+    // 平滑在线性增益域进行；归一化步长对 0..~4 的线性增益足够。
+    gain_.set_target(db_to_linear(db));
   }
 
+  bool settled() const noexcept override { return gain_.settled(); }
+  void settle() noexcept override { gain_.settle_immediate(); }
+
   void process(const Block& block) noexcept override {
-    const float g = linear_.load(std::memory_order_acquire);
-    if (g == 1.0f) return;  // 等价直通：连乘法都不做
-    for (int ch = 0; ch < block.channel_count; ++ch) {
-      float* data = block.channels[ch];
-      for (int i = 0; i < block.frames; ++i) data[i] *= g;
+    if (gain_.settled()) {
+      const float g = gain_.value();
+      if (g == 1.0f) return;  // 等价直通：连乘法都不做
+      for (int ch = 0; ch < block.channel_count; ++ch) {
+        float* data = block.channels[ch];
+        for (int i = 0; i < block.frames; ++i) data[i] *= g;
+      }
+    } else {
+      // 渐出/渐入中：逐样本推进
+      for (int ch = 0; ch < block.channel_count; ++ch) {
+        float* data = block.channels[ch];
+        for (int i = 0; i < block.frames; ++i) data[i] *= gain_.advance();
+      }
     }
   }
 
  private:
-  std::atomic<float> linear_{1.0f};
+  rt::SmoothedValue gain_{1.0f};
   int channels_{2};
 };
 

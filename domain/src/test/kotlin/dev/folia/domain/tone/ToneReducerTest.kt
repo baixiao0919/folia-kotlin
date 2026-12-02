@@ -1,6 +1,7 @@
 package dev.folia.domain.tone
 
 import dev.folia.domain.model.FilterType
+import dev.folia.domain.model.MonoMode
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
 import dev.folia.domain.model.ToneEdit
@@ -191,5 +192,52 @@ class ToneReducerTest {
         val dirty = Prescription(passthrough = false, bassDb = 6f, crossfeed = 0.8f)
         val next = ToneReducer.reduce(dirty, ToneEdit.ApplyPreset(TonePreset.FLAT))
         assertEquals(Prescription(), next)
+    }
+
+    // ---- 阶段 4 收口：限幅 / 响度 / 矩阵 / 抖动 --------------------------------
+
+    @Test
+    fun limiter_toggle_clamps_threshold_and_releases_passthrough() {
+        val next = ToneReducer.reduce(
+            Prescription(),
+            ToneEdit.SetLimiterThresholdDb(-99f),  // 越界，夹到 -12
+        )
+        assertEquals(-12f, next.limiterThresholdDb, 1e-6f)
+        assertFalse(next.passthrough)               // 真正改了参数 → 解除直通
+
+        val enabled = ToneReducer.reduce(next, ToneEdit.SetLimiterEnabled(true))
+        assertTrue(enabled.limiterEnabled)
+    }
+
+    @Test
+    fun loudness_and_balance_are_clamped() {
+        val loud = ToneReducer.reduce(Prescription(), ToneEdit.SetLoudnessAmount(5f))
+        assertEquals(1f, loud.loudnessAmount, 1e-6f)
+
+        val bal = ToneReducer.reduce(Prescription(), ToneEdit.SetBalance(-5f))
+        assertEquals(-1f, bal.balance, 1e-6f)
+    }
+
+    @Test
+    fun mono_mode_edit_updates_and_releases_passthrough() {
+        val next = ToneReducer.reduce(Prescription(), ToneEdit.SetMonoMode(MonoMode.MONO))
+        assertEquals(MonoMode.MONO, next.monoMode)
+        assertFalse(next.passthrough)
+
+        // 非有限数值一律回中性
+        val nan = ToneReducer.reduce(Prescription(), ToneEdit.SetBalance(Float.NaN))
+        assertEquals(0f, nan.balance, 1e-6f)
+    }
+
+    @Test
+    fun neutral_new_field_edits_do_not_break_passthrough() {
+        // 空操作（设为当前值）不应误关直通
+        val passthrough = Prescription()
+        val noop = ToneReducer.reduce(passthrough, ToneEdit.SetBalance(0f))
+        assertTrue(noop.passthrough)
+        assertEquals(passthrough, noop)
+
+        val noopDither = ToneReducer.reduce(passthrough, ToneEdit.SetDitherEnabled(false))
+        assertTrue(noopDither.passthrough)
     }
 }

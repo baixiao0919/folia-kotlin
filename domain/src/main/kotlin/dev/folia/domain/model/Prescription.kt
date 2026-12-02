@@ -20,6 +20,18 @@ data class Prescription(
     val trebleDb: Float = 0f,
     /** 交叉馈送强度 0..1，0 为中性。 */
     val crossfeed: Float = 0f,
+    /** 真峰限幅：默认关闭，防止 EQ + 前级增益叠加削波。 */
+    val limiterEnabled: Boolean = false,
+    /** 限幅阈值 dBFS，默认 -1，仅 limiterEnabled 时生效。 */
+    val limiterThresholdDb: Float = -1f,
+    /** 响度补偿强度 0..1，0 为中性。 */
+    val loudnessAmount: Float = 0f,
+    /** 声道矩阵模式，STEREO 为中性。 */
+    val monoMode: MonoMode = MonoMode.STEREO,
+    /** 左右平衡 -1(全左)..+1(全右)，0 为中性。 */
+    val balance: Float = 0f,
+    /** TPDF 抖动：默认关闭。 */
+    val ditherEnabled: Boolean = false,
 ) {
     /** 简单层视图：宽度的百分比写法（不存储，只投影）。 */
     val widthPercent: Int get() = (width * 100f).roundToInt()
@@ -30,6 +42,9 @@ data class Prescription(
 }
 
 enum class FilterType { PEAK, LOW_SHELF, HIGH_SHELF, LOW_PASS, HIGH_PASS }
+
+/** 声道矩阵模式；顺序即 proto 数值，不要重排。 */
+enum class MonoMode { STEREO, MONO, LEFT, RIGHT }
 
 data class PeqBand(
     val type: FilterType = FilterType.PEAK,

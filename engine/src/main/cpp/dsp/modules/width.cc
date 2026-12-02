@@ -2,6 +2,8 @@
 
 #include <cmath>
 
+#include "rt/smoothed_value.h"
+
 namespace folia::dsp {
 namespace {
 
@@ -13,24 +15,38 @@ class WidthModule final : public Module {
   void reset() noexcept override {}
   int latency_samples() const noexcept override { return 0; }
 
-  void set_width(float width) noexcept { width_.store(width, std::memory_order_release); }
+  void set_width(float width) noexcept { width_.set_target(width); }
+
+  bool settled() const noexcept override { return width_.settled(); }
+  void settle() noexcept override { width_.settle_immediate(); }
 
   void process(const Block& block) noexcept override {
-    const float width = width_.load(std::memory_order_acquire);
-    if (width == 1.0f || block.channel_count < 2) return;
+    if (block.channel_count < 2) return;
 
     float* left = block.channels[0];
     float* right = block.channels[1];
-    for (int i = 0; i < block.frames; ++i) {
-      const float mid = (left[i] + right[i]) * 0.5f;
-      const float side = (left[i] - right[i]) * 0.5f;
-      left[i] = mid + side * width;
-      right[i] = mid - side * width;
+    if (width_.settled()) {
+      const float width = width_.value();
+      if (width == 1.0f) return;  // M/S 在 width=1 时逐位等价直通
+      for (int i = 0; i < block.frames; ++i) {
+        const float mid = (left[i] + right[i]) * 0.5f;
+        const float side = (left[i] - right[i]) * 0.5f;
+        left[i] = mid + side * width;
+        right[i] = mid - side * width;
+      }
+    } else {
+      for (int i = 0; i < block.frames; ++i) {
+        const float mid = (left[i] + right[i]) * 0.5f;
+        const float side = (left[i] - right[i]) * 0.5f;
+        const float width = width_.advance();
+        left[i] = mid + side * width;
+        right[i] = mid - side * width;
+      }
     }
   }
 
  private:
-  std::atomic<float> width_{1.0f};
+  rt::SmoothedValue width_{1.0f};
 };
 
 }  // namespace
