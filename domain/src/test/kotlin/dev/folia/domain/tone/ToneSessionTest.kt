@@ -2,6 +2,7 @@ package dev.folia.domain.tone
 
 import dev.folia.domain.model.PlaybackSnapshot
 import dev.folia.domain.model.Prescription
+import dev.folia.domain.model.RepeatMode
 import dev.folia.domain.model.SchemeLibrary
 import dev.folia.domain.model.ToneEdit
 import dev.folia.domain.model.Track
@@ -254,13 +255,14 @@ class ToneSessionTest {
         val applied = mutableListOf<Prescription>()
         override val snapshot: StateFlow<PlaybackSnapshot> = MutableStateFlow(PlaybackSnapshot())
 
-        override fun setQueue(tracks: List<Track>, startIndex: Int) = Unit
+        override fun setQueue(tracks: List<Track>, startIndex: Int, autoPlay: Boolean) = Unit
         override fun play() = Unit
         override fun pause() = Unit
         override fun toggle() = Unit
         override fun next() = Unit
         override fun previous() = Unit
         override fun seekTo(positionMs: Long) = Unit
+        override fun setRepeatMode(mode: RepeatMode) = Unit
         override fun setVolume(volume: Float) = Unit
         override fun apply(prescription: Prescription) {
             applied += prescription

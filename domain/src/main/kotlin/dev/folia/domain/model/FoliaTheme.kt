@@ -13,16 +13,17 @@ data class FoliaTheme(
     val id: String,
     val name: String,
     val isDark: Boolean,
-    val background: Long,      // 页面底色（主题舞台底色）
+    val background: Long,      // 页面底色（对应原版 backgroundColor）
     val surface: Long,         // 卡片 / 面板表面
     val surfaceVariant: Long,  // 次级表面（导航 pill、输入框）
-    val primary: Long,         // 主文字 / 主色
+    val primary: Long,         // 主文字 / 主色（对应原版 primaryColor）
     val onSurface: Long,       // 表面上的文字
-    val accent: Long,          // 强调色（选中态、progress、悬浮按钮）
+    val accent: Long,          // 强调色（对应原版 accentColor）
+    val secondary: Long,       // 次文字（对应原版 secondaryColor）
     val outline: Long,         // 描边 / 分割线
 ) {
     companion object {
-        /** 午夜墨染：对齐 sonnet DEFAULT_THEME（zinc-950 底 / zinc-100 字）。 */
+        /** 午夜墨染：对齐 baseThemes.ts DEFAULT_THEME（zinc-950 底 / zinc-100 字 / zinc-500 次字）。 */
         val MIDNIGHT = FoliaTheme(
             id = "midnight",
             name = "午夜墨染",
@@ -32,11 +33,12 @@ data class FoliaTheme(
             surfaceVariant = 0x1AFFFFFF,
             primary = 0xFFF4F4F5,
             onSurface = 0xFFF4F4F5,
-            accent = 0xFF7FA6FF,
+            accent = 0xFFF4F4F5,
+            secondary = 0xFF71717A,
             outline = 0x14FFFFFF,
         )
 
-        /** 日光素白：对齐 sonnet DAYLIGHT_THEME（stone-100 底 / orange-600 强调）。 */
+        /** 日光素白：对齐 baseThemes.ts DAYLIGHT_THEME（stone-100 底 / orange-600 强调 / stone-700 次字）。 */
         val DAYLIGHT = FoliaTheme(
             id = "daylight",
             name = "日光素白",
@@ -47,6 +49,7 @@ data class FoliaTheme(
             primary = 0xFF1C1917,
             onSurface = 0xFF1C1917,
             accent = 0xFFEA580C,
+            secondary = 0xFF44403C,
             outline = 0x14000000,
         )
 

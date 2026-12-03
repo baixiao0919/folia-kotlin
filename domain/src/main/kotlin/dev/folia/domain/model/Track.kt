@@ -15,6 +15,8 @@ data class Track(
     val artist: String,
     val album: String,
     val durationMs: Long,
+    /** MediaStore 专辑 ID；-1 表示未知。封面按它加载（G4 最小增量）。 */
+    val albumId: Long = -1,
 ) {
     val displaySubtitle: String
         get() = if (artist.isBlank()) album else artist

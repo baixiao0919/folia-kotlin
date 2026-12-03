@@ -2,6 +2,7 @@ package dev.folia.domain.repository
 
 import dev.folia.domain.model.PlaybackSnapshot
 import dev.folia.domain.model.Prescription
+import dev.folia.domain.model.RepeatMode
 import dev.folia.domain.model.Track
 import kotlinx.coroutines.flow.StateFlow
 
@@ -16,7 +17,7 @@ interface PlayerController {
     val snapshot: StateFlow<PlaybackSnapshot>
 
     /** 换队列并从 [startIndex] 开始播；[startIndex] 越界则只更新队列。 */
-    fun setQueue(tracks: List<Track>, startIndex: Int = 0)
+    fun setQueue(tracks: List<Track>, startIndex: Int = 0, autoPlay: Boolean = true)
 
     fun play()
     fun pause()
@@ -26,6 +27,9 @@ interface PlayerController {
     fun previous()
 
     fun seekTo(positionMs: Long)
+
+    /** 循环模式（G2）。引擎在曲末/越界处据此决定去向。 */
+    fun setRepeatMode(mode: RepeatMode)
 
     /** 0..1；1 为逐位直通（引擎不做乘法）。 */
     fun setVolume(volume: Float)

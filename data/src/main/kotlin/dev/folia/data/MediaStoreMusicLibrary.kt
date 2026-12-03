@@ -25,6 +25,7 @@ class MediaStoreMusicLibrary(private val context: Context) : MusicLibrary {
             MediaStore.Audio.Media.ARTIST,
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.ALBUM_ID,
         )
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
             "${MediaStore.Audio.Media.DURATION} >= ?"
@@ -43,6 +44,7 @@ class MediaStoreMusicLibrary(private val context: Context) : MusicLibrary {
             val artistColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
             val albumColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
             val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val albumIdColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
 
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(idColumn)
@@ -53,6 +55,7 @@ class MediaStoreMusicLibrary(private val context: Context) : MusicLibrary {
                     artist = cursor.getString(artistColumn).orEmpty(),
                     album = cursor.getString(albumColumn).orEmpty(),
                     durationMs = cursor.getLong(durationColumn),
+                    albumId = cursor.getLong(albumIdColumn),
                 )
             }
         }

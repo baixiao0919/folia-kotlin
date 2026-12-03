@@ -6,70 +6,69 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import dev.folia.domain.model.FoliaTheme
+import dev.folia.domain.model.FoliaTheme as DomainFoliaTheme
 import dev.folia.domain.model.ThemeMode
 
-/**
- * 把 domain 的主题数据投影成 Material3 色方案——UI 层不含任何主题决策。
- * 深浅各一套，颜色全部来自 FoliaTheme 单一真源。
- */
-private fun schemeFor(theme: FoliaTheme): ColorScheme {
-    val primary = Color(theme.primary)
-    val onSurface = Color(theme.onSurface)
-    val accent = Color(theme.accent)
-    val outline = Color(theme.outline)
-    val surface = Color(theme.surface)
-    val variant = Color(theme.surfaceVariant)
-    val base = if (theme.isDark) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            secondary = variant,
-            onSecondary = primary,
-            background = Color(theme.background),
-            onBackground = primary,
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = variant,
-            onSurfaceVariant = primary.copy(alpha = 0.6f),
-            outline = outline,
-            outlineVariant = outline,
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = Color.White,
-            secondary = variant,
-            onSecondary = primary,
-            background = Color(theme.background),
-            onBackground = primary,
-            surface = surface,
-            onSurface = onSurface,
-            surfaceVariant = variant,
-            onSurfaceVariant = primary.copy(alpha = 0.6f),
-            outline = outline,
-            outlineVariant = outline,
-        )
-    }
-    return base
+/** 运行时颜色 Token 注入点：UI 只读 `FoliaTheme.colors.*`，不直接构造颜色。 */
+val LocalFoliaColors = staticCompositionLocalOf { FoliaColors.from(DomainFoliaTheme.MIDNIGHT) }
+
+/** 供 Composable 内便捷读取（等价于 LocalFoliaColors.current）。 */
+object FoliaTheme {
+    val colors: FoliaColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalFoliaColors.current
 }
 
 /** 按模式解析出实际生效的主题数据。SYSTEM 时跟系统深浅。 */
 @Composable
-fun resolveTheme(mode: ThemeMode): FoliaTheme {
+fun resolveTheme(mode: ThemeMode): DomainFoliaTheme {
     val systemDark = isSystemInDarkTheme()
     val dark = when (mode) {
         ThemeMode.SYSTEM -> systemDark
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
-    return if (dark) FoliaTheme.MIDNIGHT else FoliaTheme.DAYLIGHT
+    return if (dark) DomainFoliaTheme.MIDNIGHT else DomainFoliaTheme.DAYLIGHT
 }
 
-/** Folia 主题外壳：整个 App 的颜色都由它提供。 */
+/**
+ * 把 domain 主题投影成 Material3 色方案——只服务 Material3 内置组件（Slider / TextField / Dialog）。
+ * 我们自己的组件一律读 [FoliaTheme.colors]，不读 MaterialTheme.colorScheme，避免两套语义打架。
+ */
+private fun schemeFor(theme: DomainFoliaTheme): ColorScheme {
+    val primary = Color(theme.primary)
+    val accent = Color(theme.accent)
+    val outline = Color(theme.outline)
+    val surface = Color(theme.surface)
+    val variant = Color(theme.surfaceVariant)
+    val onAccent = FoliaColors.from(theme).onAccent
+    val base = if (theme.isDark) darkColorScheme(primary = accent) else lightColorScheme(primary = accent)
+    return base.copy(
+        primary = accent,
+        onPrimary = onAccent,
+        secondary = Color(theme.secondary),
+        onSecondary = primary,
+        background = Color(theme.background),
+        onBackground = primary,
+        surface = surface,
+        onSurface = primary,
+        surfaceVariant = variant,
+        onSurfaceVariant = primary.copy(alpha = 0.6f),
+        outline = outline,
+        outlineVariant = outline,
+    )
+}
+
+/** Folia 主题外壳：提供 FoliaColors + MaterialTheme。 */
 @Composable
 fun FoliaThemeRoot(mode: ThemeMode, content: @Composable () -> Unit) {
     val theme = resolveTheme(mode)
-    MaterialTheme(colorScheme = schemeFor(theme), content = content)
+    val colors = FoliaColors.from(theme)
+    androidx.compose.runtime.CompositionLocalProvider(LocalFoliaColors provides colors) {
+        MaterialTheme(colorScheme = schemeFor(theme), content = content)
+    }
 }

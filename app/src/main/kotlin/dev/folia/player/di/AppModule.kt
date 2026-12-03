@@ -7,17 +7,26 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.folia.data.DataStoreFavoritesRepository
+import dev.folia.data.DataStorePlaybackRestoreStore
+import dev.folia.data.DataStorePlaylistRepository
 import dev.folia.data.DataStorePresetRepository
 import dev.folia.data.DataStoreThemeRepository
 import dev.folia.data.MediaStoreMusicLibrary
 import dev.folia.domain.model.Track
+import dev.folia.domain.repository.FavoritesRepository
 import dev.folia.domain.repository.MusicLibrary
+import dev.folia.domain.repository.PlaybackRestoreStore
 import dev.folia.domain.repository.PlayerController
+import dev.folia.domain.repository.PlaylistRepository
 import dev.folia.domain.repository.PresetRepository
+import dev.folia.domain.repository.QueueController
 import dev.folia.domain.repository.ThemeRepository
 import dev.folia.domain.tone.ToneController
 import dev.folia.domain.tone.ToneSession
 import dev.folia.engine.EnginePlayer
+import dev.folia.player.integration.CoverLoader
+import dev.folia.player.integration.MediaStoreCoverLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,13 +41,41 @@ import javax.inject.Singleton
 object AppModule {
 
     /**
-     * URI → 文件描述符，整个工程里唯一需要 ContentResolver 的地方。
-     * detachFd 之后 fd 的生命周期交给引擎（NativePlayer 负责关闭）。
+     * 引擎实例是 [PlayerController] 与 [QueueController] 的同一宿主：
+     * 队列与播控共享一条串行命令通道，天然不会并发。
      */
     @Provides
     @Singleton
-    fun providePlayerController(@ApplicationContext context: Context): PlayerController =
+    fun provideEnginePlayer(@ApplicationContext context: Context): EnginePlayer =
         EnginePlayer(openFd = { track: Track -> openTrackFd(context, track) })
+
+    @Provides
+    @Singleton
+    fun providePlayerController(engine: EnginePlayer): PlayerController = engine
+
+    @Provides
+    @Singleton
+    fun provideQueueController(engine: EnginePlayer): QueueController = engine
+
+    @Provides
+    @Singleton
+    fun provideCoverLoader(@ApplicationContext context: Context): CoverLoader =
+        MediaStoreCoverLoader(context)
+
+    @Provides
+    @Singleton
+    fun provideFavoritesRepository(@ApplicationContext context: Context): FavoritesRepository =
+        DataStoreFavoritesRepository(context)
+
+    @Provides
+    @Singleton
+    fun providePlaylistRepository(@ApplicationContext context: Context): PlaylistRepository =
+        DataStorePlaylistRepository(context)
+
+    @Provides
+    @Singleton
+    fun providePlaybackRestoreStore(@ApplicationContext context: Context): PlaybackRestoreStore =
+        DataStorePlaybackRestoreStore(context)
 
     @Provides
     @Singleton

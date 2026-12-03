@@ -21,6 +21,7 @@ import androidx.media.session.MediaButtonReceiver
 import dagger.hilt.android.AndroidEntryPoint
 import dev.folia.domain.model.PlaybackSnapshot
 import dev.folia.domain.model.PlaybackStatus
+import dev.folia.domain.model.RepeatMode
 import dev.folia.domain.repository.PlayerController
 import dev.folia.player.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +89,7 @@ class PlaybackService : Service() {
     private var lastTrackId: String? = null
     private var lastStatus: PlaybackStatus? = null
     private var lastSyncedPositionMs: Long = -1
+    private var lastRepeatMode: RepeatMode? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -102,6 +104,7 @@ class PlaybackService : Service() {
                 override fun onSkipToPrevious() = player.previous()
                 override fun onSeekTo(pos: Long) = player.seekTo(pos)
                 override fun onStop() = player.pause()
+                override fun onSetRepeatMode(repeatMode: Int) = player.setRepeatMode(repeatModeOf(repeatMode))
             })
             setMediaButtonReceiver(
                 MediaButtonReceiver.buildMediaButtonPendingIntent(
@@ -155,6 +158,11 @@ class PlaybackService : Service() {
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, snapshot.durationMs)
                     .build(),
             )
+        }
+
+        if (snapshot.repeatMode != lastRepeatMode) {
+            lastRepeatMode = snapshot.repeatMode
+            session.setRepeatMode(repeatModeCompatOf(snapshot.repeatMode))
         }
 
         // 锁屏进度需要跟随；但拖动/跳转之外的连续推进每秒同步一次就够了
@@ -265,6 +273,18 @@ class PlaybackService : Service() {
         PlaybackStatus.ENDED -> PlaybackStateCompat.STATE_STOPPED
         PlaybackStatus.ERROR -> PlaybackStateCompat.STATE_ERROR
         PlaybackStatus.IDLE -> PlaybackStateCompat.STATE_NONE
+    }
+
+    private fun repeatModeOf(mode: Int): RepeatMode = when (mode) {
+        PlaybackStateCompat.REPEAT_MODE_ALL -> RepeatMode.ALL
+        PlaybackStateCompat.REPEAT_MODE_ONE -> RepeatMode.ONE
+        else -> RepeatMode.OFF
+    }
+
+    private fun repeatModeCompatOf(mode: RepeatMode): Int = when (mode) {
+        RepeatMode.ALL -> PlaybackStateCompat.REPEAT_MODE_ALL
+        RepeatMode.ONE -> PlaybackStateCompat.REPEAT_MODE_ONE
+        RepeatMode.OFF -> PlaybackStateCompat.REPEAT_MODE_NONE
     }
 
     companion object {

@@ -3,8 +3,10 @@ package dev.folia.engine
 import dev.folia.domain.model.PlaybackSnapshot
 import dev.folia.domain.model.PlaybackStatus
 import dev.folia.domain.model.Prescription
+import dev.folia.domain.model.RepeatMode
 import dev.folia.domain.model.Track
 import dev.folia.domain.repository.PlayerController
+import dev.folia.domain.repository.QueueController
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,7 +37,7 @@ class EnginePlayer(
     private val defaultSampleRate: Int = 48_000,
     private val channels: Int = 2,
     private val framesPerBurst: Int = 192,
-) : PlayerController {
+) : PlayerController, QueueController {
 
     private val native = NativePlayer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -44,9 +46,13 @@ class EnginePlayer(
     private val _snapshot = MutableStateFlow(PlaybackSnapshot())
     override val snapshot: StateFlow<PlaybackSnapshot> = _snapshot.asStateFlow()
 
-    // 以下状态只在控制线程（命令消费者的上下文）里读写，跨线程只经 _snapshot 暴露
-    private var queue: List<Track> = emptyList()
+    private val _queue = MutableStateFlow<List<Track>>(emptyList())
+    override val queue: StateFlow<List<Track>> = _queue.asStateFlow()
+
+    // 以下状态只在控制线程（命令消费者的上下文）里读写，跨线程只经 _snapshot / _queue 暴露
+    private var queueList: List<Track> = emptyList()
     private var index: Int = -1
+    private var repeatMode: RepeatMode = RepeatMode.OFF
     private var running: Boolean = false
     @Volatile
     private var sinkSampleRate: Int = 0
@@ -57,10 +63,11 @@ class EnginePlayer(
         scope.launch { pollLoop() }
     }
 
-    override fun setQueue(tracks: List<Track>, startIndex: Int) {
+    override fun setQueue(tracks: List<Track>, startIndex: Int, autoPlay: Boolean) {
         post {
-            queue = tracks
-            _snapshot.update { it.copy(queueSize = tracks.size, queueIndex = -1) }
+            queueList = tracks
+            _queue.value = tracks
+            _snapshot.update { it.copy(queueSize = tracks.size, queueIndex = -1, repeatMode = repeatMode) }
             if (tracks.isEmpty()) {
                 native.unload()
                 index = -1
@@ -68,13 +75,13 @@ class EnginePlayer(
                 return@post
             }
             if (startIndex !in tracks.indices) return@post
-            openIndex(startIndex, autoPlay = true)
+            openIndex(startIndex, autoPlay = autoPlay)
         }
     }
 
     override fun play() = post {
         if (index < 0) {
-            if (queue.isNotEmpty()) openIndex(0, autoPlay = true)
+            if (queueList.isNotEmpty()) openIndex(0, autoPlay = true)
             return@post
         }
         // 用"当前这首的采样率"而非常量默认值：否则 44.1k 的曲子会被按 48k 重开流，
@@ -95,14 +102,18 @@ class EnginePlayer(
             if (!ensureOutput(currentSourceRate())) return@post
             if (native.state == STATE_ENDED) seekToInternal(0L)
             native.play()
-        } else if (queue.isNotEmpty()) {
+        } else if (queueList.isNotEmpty()) {
             openIndex(0, autoPlay = true)
         }
     }
 
     override fun next() = post {
         val target = index + 1
-        if (target in queue.indices) openIndex(target, autoPlay = true)
+        if (target in queueList.indices) {
+            openIndex(target, autoPlay = true)
+        } else if (repeatMode == RepeatMode.ALL && queueList.isNotEmpty()) {
+            openIndex(0, autoPlay = true)
+        }
     }
 
     override fun previous() = post {
@@ -118,6 +129,11 @@ class EnginePlayer(
 
     override fun seekTo(positionMs: Long) = post { seekToInternal(positionMs) }
 
+    override fun setRepeatMode(mode: RepeatMode) = post {
+        repeatMode = mode
+        _snapshot.update { it.copy(repeatMode = mode) }
+    }
+
     override fun setVolume(volume: Float) {
         this.volume = volume.coerceIn(0f, 1f)
         val applied = this.volume
@@ -126,6 +142,103 @@ class EnginePlayer(
 
     override fun apply(prescription: Prescription) = post {
         if (!native.apply(prescription)) Log.w(TAG, "引擎拒绝了这份调音配方（字节损坏或未就绪）")
+    }
+
+    // ---- 队列增删改（QueueController，G1）------------------------------------
+
+    override fun insertNext(track: Track) = post {
+        val pos = if (index < 0) 0 else index + 1
+        val list = queueList.toMutableList().apply { add(pos.coerceAtMost(size), track) }
+        commitQueue(list, index)
+    }
+
+    override fun moveToEnd(fromIndex: Int) = post {
+        if (fromIndex !in queueList.indices) return@post
+        val item = queueList[fromIndex]
+        val list = queueList.toMutableList().apply { removeAt(fromIndex); add(item) }
+        val newIndex = when {
+            fromIndex == index -> list.size - 1
+            fromIndex < index -> index - 1
+            else -> index
+        }
+        commitQueue(list, newIndex)
+    }
+
+    override fun moveToNext(fromIndex: Int) = post {
+        if (fromIndex !in queueList.indices || fromIndex == index) return@post
+        val item = queueList[fromIndex]
+        val list = queueList.toMutableList().apply { removeAt(fromIndex) }
+        val adjustedIndex = if (fromIndex < index) index - 1 else index
+        val target = (adjustedIndex + 1).coerceAtMost(list.size)
+        list.add(target, item)
+        commitQueue(list, adjustedIndex)
+    }
+
+    override fun removeAt(indexToRemove: Int) = post {
+        if (indexToRemove !in queueList.indices) return@post
+        val wasCurrent = indexToRemove == index
+        val list = queueList.toMutableList().apply { removeAt(indexToRemove) }
+        queueList = list
+        _queue.value = list
+        if (list.isEmpty()) {
+            index = -1
+            native.unload()
+            _snapshot.update {
+                it.copy(queueSize = 0, queueIndex = -1, status = PlaybackStatus.IDLE, currentTrack = null, durationMs = 0, positionMs = 0)
+            }
+            return@post
+        }
+        if (wasCurrent) {
+            // 删除当前曲目：播下一首（原版行为）；删的是最后一首则落到新队尾。
+            val target = indexToRemove.coerceAtMost(list.size - 1)
+            openIndex(target, autoPlay = true)
+        } else {
+            val newIndex = if (indexToRemove < index) index - 1 else index
+            commitQueue(list, newIndex)
+        }
+    }
+
+    override fun clear() = post {
+        queueList = emptyList()
+        _queue.value = emptyList()
+        index = -1
+        native.unload()
+        _snapshot.update {
+            it.copy(queueSize = 0, queueIndex = -1, status = PlaybackStatus.IDLE, currentTrack = null, durationMs = 0, positionMs = 0)
+        }
+    }
+
+    override fun reorder(from: Int, to: Int) = post {
+        if (from !in queueList.indices || to !in queueList.indices || from == to) return@post
+        val item = queueList[from]
+        val list = queueList.toMutableList().apply { removeAt(from); add(to, item) }
+        val newIndex = when {
+            from == index -> to
+            from < index && to >= index -> index - 1
+            from > index && to <= index -> index + 1
+            else -> index
+        }
+        commitQueue(list, newIndex)
+    }
+
+    override fun shuffle() = post {
+        if (queueList.size <= 2) return@post
+        val current = queueList.getOrNull(index)
+        val others = queueList.filterIndexed { i, _ -> i != index }.shuffled()
+        val list = if (current != null) {
+            others.toMutableList().apply { add(index.coerceIn(0, size), current) }
+        } else {
+            queueList.shuffled()
+        }
+        commitQueue(list, if (current != null) index else -1)
+    }
+
+    /** 提交一份新队列并同步镜像与快照；[newIndex] 是重排后当前曲目的新位置。 */
+    private fun commitQueue(newQueue: List<Track>, newIndex: Int) {
+        queueList = newQueue
+        _queue.value = newQueue
+        index = newIndex
+        _snapshot.update { it.copy(queueSize = newQueue.size, queueIndex = newIndex, repeatMode = repeatMode) }
     }
 
     override fun dumpDiagnostics(): String = native.dumpLog()
@@ -177,15 +290,16 @@ class EnginePlayer(
             ?: defaultSampleRate
 
     private fun openIndex(target: Int, autoPlay: Boolean) {
-        val track = queue.getOrNull(target) ?: return
+        val track = queueList.getOrNull(target) ?: return
         _snapshot.update {
             it.copy(
                 status = PlaybackStatus.PREPARING,
                 currentTrack = track,
                 queueIndex = target,
-                queueSize = queue.size,
+                queueSize = queueList.size,
                 positionMs = 0L,
                 durationMs = track.durationMs,
+                repeatMode = repeatMode,
                 message = "",
             )
         }
@@ -229,10 +343,33 @@ class EnginePlayer(
     }
 
     private fun onTrackEnded() {
-        if (index + 1 < queue.size) {
-            openIndex(index + 1, autoPlay = true)
-        } else {
-            _snapshot.update { it.copy(status = PlaybackStatus.ENDED, positionMs = it.durationMs) }
+        when (repeatMode) {
+            // ONE：曲末重播当前曲（seek 0 再播），手动「下一首」仍切下一首（PC 行为）
+            RepeatMode.ONE -> {
+                if (index in queueList.indices) {
+                    seekToInternal(0L)
+                    native.play()
+                    _snapshot.update { it.copy(status = PlaybackStatus.PLAYING) }
+                }
+            }
+
+            // ALL：最后一首播完回到第 0 首继续
+            RepeatMode.ALL -> {
+                if (index + 1 < queueList.size) {
+                    openIndex(index + 1, autoPlay = true)
+                } else if (queueList.isNotEmpty()) {
+                    openIndex(0, autoPlay = true)
+                }
+            }
+
+            // OFF：原逻辑——有下一首播下一首，否则 ENDED
+            RepeatMode.OFF -> {
+                if (index + 1 < queueList.size) {
+                    openIndex(index + 1, autoPlay = true)
+                } else {
+                    _snapshot.update { it.copy(status = PlaybackStatus.ENDED, positionMs = it.durationMs) }
+                }
+            }
         }
     }
 
