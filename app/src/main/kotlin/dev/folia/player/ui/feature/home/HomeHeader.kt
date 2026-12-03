@@ -1,0 +1,165 @@
+package dev.folia.player.ui.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.folia.player.state.home.HomeTab
+import dev.folia.player.ui.kit.foliaClickable
+import dev.folia.player.ui.theme.FoliaRadius
+import dev.folia.player.ui.theme.FoliaSpacing
+import dev.folia.player.ui.theme.FoliaTheme
+import dev.folia.player.ui.theme.FoliaType
+
+/**
+ * 首页页头（Grid3D.tsx:408-825）：
+ * 三等分布局（左标题+设置钮 / 中一级页签胶囊 / 右搜索框），py-8 px-4。
+ * 紧凑档推拉门 / 页签菜单 / 扫描气泡是桌面窗口行为，移动端不适用（差异表 H4）。
+ */
+@Composable
+fun HomeHeader(
+    activeTab: HomeTab,
+    onTabSelected: (HomeTab) -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = FoliaTheme.colors
+    val isDaylight = !colors.isDark
+    // 移动端两行布局（差异表 H4）：PC 三等分单行在手机宽度下会把页签挤扁（"本地"截断成"…"），
+    // 第一行放标题+设置+搜索，第二行页签独占整行居中。
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = FoliaSpacing.lg, vertical = FoliaSpacing.xxl),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 左：标题 + 设置钮（PC text-2xl bold opacity-90；图标 20px）
+            Text(
+                text = "Folia",
+                color = colors.primary.copy(alpha = 0.9f),
+                fontSize = FoliaType.homeTitle,
+                fontWeight = FontWeight.Bold,
+            )
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = "设置",
+                tint = colors.primary.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .padding(start = FoliaSpacing.lg)
+                    .size(FoliaSizeSettings.icon)
+                    .clip(FoliaRadius.pill)
+                    .foliaClickable(onClick = onOpenSettings)
+                    .padding(FoliaSizeSettings.iconInner),
+            )
+
+            Spacer(Modifier.weight(1f))
+
+            // 右：搜索框（PC md:w-56 → 224px，rounded-full 玻璃底，左图标 16px）
+            HomeSearchField(
+                query = searchQuery,
+                onQueryChange = onSearchQueryChange,
+                onSubmit = onSearchSubmit,
+                placeholder = if (activeTab == HomeTab.LOCAL) "搜索本地歌曲..." else "搜索歌单...",
+                rest = if (isDaylight) colors.primary.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.05f),
+                focused = if (isDaylight) colors.primary.copy(alpha = 0.1f) else Color.White.copy(alpha = 0.1f),
+            )
+        }
+
+        // 第二行：一级页签胶囊独占整行
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = FoliaSpacing.md),
+            contentAlignment = Alignment.Center,
+        ) {
+            HomeTabBar(active = activeTab, onSelect = onTabSelected)
+        }
+    }
+}
+
+/** 页头图标尺寸（PC Settings size={20} + p-2 热区）。 */
+private object FoliaSizeSettings {
+    val icon = 36.dp
+    val iconInner = 8.dp
+    val iconGlyph = 20.dp
+}
+
+@Composable
+private fun HomeSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    placeholder: String,
+    rest: Color,
+    focused: Color,
+) {
+    val colors = FoliaTheme.colors
+    BasicTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        singleLine = true,
+        textStyle = TextStyle(color = colors.primary, fontSize = FoliaType.rowEmphasis),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+        decorationBox = { inner ->
+            Row(
+                Modifier
+                    .width(224.dp)
+                    .clip(FoliaRadius.pill)
+                    .background(rest)
+                    .border(1.dp, colors.line, FoliaRadius.pill)
+                    .padding(horizontal = FoliaSpacing.lg, vertical = FoliaSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = colors.primary.copy(alpha = 0.4f),
+                    modifier = Modifier.size(FoliaSizeSettings.iconGlyph),
+                )
+                Box(Modifier.padding(start = FoliaSpacing.md)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            color = colors.primary.copy(alpha = 0.4f),
+                            fontSize = FoliaType.rowEmphasis,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}

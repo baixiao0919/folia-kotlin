@@ -48,6 +48,12 @@ data class FoliaColors(
     val fill: Color,
     val fill2: Color,
     val track: Color,
+
+    // ---- 固定占位色（不随主题，PC 无 dark 分支的固定 zinc-800/20）----
+    val coverPlaceholder: Color,
+
+    /** 当前主题是否深色（PC isDark；页签胶囊等亮暗分支用）。 */
+    val isDark: Boolean,
 ) {
     companion object {
         fun from(theme: FoliaTheme): FoliaColors {
@@ -81,6 +87,9 @@ data class FoliaColors(
                 fill = primary.copy(alpha = 0.07f),
                 fill2 = primary.copy(alpha = 0.12f),
                 track = primary.copy(alpha = 0.17f),
+                // Grid3DSlider 无封面占位底 bg-zinc-800/20（#27272A，固定色，亮暗一致）
+                coverPlaceholder = Color(0xFF27272A).copy(alpha = 0.2f),
+                isDark = theme.isDark,
             )
         }
 

@@ -109,6 +109,19 @@ object FoliaType {
 
     /** 20sp 页面大标题 */
     val headline: TextUnit = 20.sp
+
+    /** 24sp 首页标题（text-2xl） */
+    val homeTitle: TextUnit = 24.sp
+
+    /** 14sp 首页卡片标题（Grid3DSlider text-sm bold） */
+    val cardTitle: TextUnit = 14.sp
+
+    /** 12sp 首页卡片副标题（text-xs） */
+    val cardSubtitle: TextUnit = 12.sp
+
+    /** 12sp 一级页签（手机档 text-xs；PC md 档 14sp 用 homeTabLg） */
+    val homeTab: TextUnit = 12.sp
+    val homeTabLg: TextUnit = 14.sp
 }
 
 object FoliaMotion {
@@ -149,4 +162,72 @@ object FoliaEase {
 object FoliaBreakpoint {
     const val mediumMinDp = 600
     const val expandedMinDp = 840
+}
+
+/**
+ * 首页网格滑轨几何（Grid3DSlider.tsx 逐条提取；08 号 §2：世界/布局几何按 1 CSS px = 1 dp）。
+ */
+object FoliaGrid {
+    /** 48px 卡间距（GRID3D_CARD_GAP） */
+    val cardGap: Dp = 48.dp
+
+    /** 192px 封面：窄视口档（<768px 手机竖屏） */
+    val coverCompact: Dp = 192.dp
+
+    /** 218px 封面：普通桌面档（768–1439）；平板映射到本档 */
+    val coverRegular: Dp = 218.dp
+
+    /** 312px 封面：大桌面档（≥1440px）；平板横屏映射到本档 */
+    val coverLarge: Dp = 312.dp
+
+    /** 96px 滑轨上下留白（py-24） */
+    val verticalPadding: Dp = 96.dp
+
+    /** 600px 变换作用距离：超出此距离的卡片缩到最小档（maxDist） */
+    val transformRange: Dp = 600.dp
+
+    /** 缩放峰值：card 样式 1.2 / image 样式 1.25（grid3dCardStyle 分支） */
+    const val peakScaleCard = 1.2f
+    const val peakScaleImage = 1.25f
+
+    /** 0.5 最远端缩放（minScale） */
+    const val minScale = 0.5f
+
+    /** 0.15 最远端透明度（Math.max(0.15, 1 - 0.85t)） */
+    const val minOpacity = 0.15f
+    const val opacityFalloff = 0.85f
+
+    /** 6px 焦点卡上浮（y = -6 * (1 - t)） */
+    val focusLift: Dp = 6.dp
+
+    /** 10 − 9t 的 z 序（10 近端 / 1 远端） */
+    const val maxZ = 10f
+    const val zFalloff = 9f
+}
+
+/** 首页页签胶囊（Grid3DHomeTabs.tsx / GridViewTabs.tsx 逐条提取）。 */
+object FoliaTab {
+    /** 容器 p-1（4px）与 rounded-3xl（24px） */
+    val containerPadding: Dp = 4.dp
+    val containerRadius: Dp = 24.dp
+
+    /** 一级页签项 px-4 / py-1.5 */
+    val itemPaddingH: Dp = 16.dp
+    val itemPaddingV: Dp = 6.dp
+
+    /** 一级页签最宽文本截断（max-w-[9rem]） */
+    val itemMaxLabelWidth: Dp = 144.dp
+
+    /** 二级 section 胶囊：容器 h-7 p-0.5，项 h-6 px-3 */
+    val sectionHeight: Dp = 28.dp
+    val sectionPadding: Dp = 2.dp
+    val sectionItemHeight: Dp = 24.dp
+    val sectionItemPaddingH: Dp = 12.dp
+
+    /** 2px 焦点卡描边（image 样式 ring-2） */
+    val focusRing: Dp = 2.dp
+
+    /** M60：选中胶囊滑块 spring(stiffness 460, damping 36, mass 0.9) → dampingRatio = 36/(2·√460·0.9) ≈ 0.885 */
+    const val snapDampingRatio = 0.885f
+    const val snapStiffness = 460f
 }

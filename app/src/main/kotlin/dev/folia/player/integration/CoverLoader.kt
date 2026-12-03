@@ -21,8 +21,9 @@ interface CoverLoader {
 }
 
 /**
- * MediaStore 封面实现：API 29+ 用 [android.content.ContentResolver.loadThumbnail]，
- * 26–28 用 albumart 流 + [BitmapFactory]，内存 LruCache 兜底，避免大列表反复取图。
+ * MediaStore 封面实现：API 29+ 优先用 albums 集合的 loadThumbnail（albumart 老通道在新系统上
+ * 经常抛 FileNotFoundException），失败回退 albumart 流；26–28 只走 albumart。
+ * 内存 LruCache 兜底，避免大列表反复取图。
  */
 class MediaStoreCoverLoader(private val context: Context) : CoverLoader {
 
@@ -31,15 +32,19 @@ class MediaStoreCoverLoader(private val context: Context) : CoverLoader {
     override suspend fun load(albumId: Long, sizePx: Int): Bitmap? = withContext(Dispatchers.IO) {
         if (albumId < 0) return@withContext null
         cache.get(albumId)?.let { return@withContext it }
-        val uri = ContentUris.withAppendedId(ALBUM_ART_URI, albumId)
         val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val size = Size(sizePx, sizePx)
             runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(sizePx, sizePx), null)
-            }.getOrNull()
+                context.contentResolver.loadThumbnail(albumsUri(albumId), size, null)
+            }.getOrElse {
+                runCatching {
+                    context.contentResolver.loadThumbnail(ALBUM_ART_URI.append(albumId), size, null)
+                }.getOrNull()
+            }
         } else {
             @Suppress("DEPRECATION")
             runCatching {
-                context.contentResolver.openInputStream(uri)?.use { stream ->
+                context.contentResolver.openInputStream(ALBUM_ART_URI.append(albumId))?.use { stream ->
                     BitmapFactory.decodeStream(stream)?.let { source ->
                         Bitmap.createScaledBitmap(source, sizePx, sizePx, true)
                     }
@@ -50,8 +55,16 @@ class MediaStoreCoverLoader(private val context: Context) : CoverLoader {
         bitmap
     }
 
+    /** albums 集合里的专辑行（API 29+ 支持直接 loadThumbnail 出封面）。 */
+    private fun albumsUri(albumId: Long): Uri = ContentUris.withAppendedId(
+        MediaStore.Audio.Albums.getContentUri(MediaStore.VOLUME_EXTERNAL),
+        albumId,
+    )
+
     private companion object {
         val ALBUM_ART_URI: Uri = Uri.parse("content://media/external/audio/albumart")
         const val CACHE_ENTRIES = 128
+
+        fun Uri.append(albumId: Long): Uri = ContentUris.withAppendedId(this, albumId)
     }
 }

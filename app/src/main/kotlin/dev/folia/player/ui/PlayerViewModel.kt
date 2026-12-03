@@ -10,13 +10,13 @@ import dev.folia.domain.model.Playlist
 import dev.folia.domain.model.RepeatMode
 import dev.folia.domain.model.Track
 import dev.folia.domain.repository.FavoritesRepository
-import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.PlaybackRestoreStore
 import dev.folia.domain.repository.PlayerController
 import dev.folia.domain.repository.PlaylistRepository
 import dev.folia.domain.repository.QueueController
 import dev.folia.domain.repository.RestoreState
 import dev.folia.player.integration.CoverLoader
+import dev.folia.player.integration.LibraryCatalog
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -45,7 +45,7 @@ import javax.inject.Inject
 class PlayerViewModel @Inject constructor(
     private val player: PlayerController,
     private val queueController: QueueController,
-    private val library: MusicLibrary,
+    private val catalog: LibraryCatalog,
     private val favorites: FavoritesRepository,
     private val playlistRepository: PlaylistRepository,
     private val restore: PlaybackRestoreStore,
@@ -57,11 +57,10 @@ class PlayerViewModel @Inject constructor(
     /** 只读队列镜像（来自 QueueController）。 */
     val queue: StateFlow<List<Track>> = queueController.queue
 
-    private val _tracks = MutableStateFlow<List<Track>>(emptyList())
-    val tracks: StateFlow<List<Track>> = _tracks.asStateFlow()
+    /** 曲库快照：来自共享的 [LibraryCatalog]，首页 / 搜索 / 播放读同一份。 */
+    val tracks: StateFlow<List<Track>> = catalog.tracks
 
-    private val _scanning = MutableStateFlow(false)
-    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+    val scanning: StateFlow<Boolean> = catalog.scanning
 
     /** 音量是"设备当前值"，不进配方：配方描述音色，不描述听音环境。 */
     private val _volume = MutableStateFlow(1.0f)
@@ -101,13 +100,11 @@ class PlayerViewModel @Inject constructor(
         }
     }
 
-    /** 读媒体库；成功后首次恢复上次播放位置。权限缺失时保持空列表，不崩溃。 */
+    /** 读媒体库（共享目录）；成功后首次恢复上次播放位置。权限缺失时保持空列表，不崩溃。 */
     fun refreshLibrary() {
-        if (_scanning.value) return
+        if (catalog.scanning.value) return
         viewModelScope.launch {
-            _scanning.value = true
-            _tracks.value = runCatching { library.loadTracks() }.getOrDefault(emptyList())
-            _scanning.value = false
+            catalog.refresh()
             if (!restoredOnce) {
                 restoredOnce = true
                 restoreIfNeeded()
@@ -116,7 +113,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     fun playAt(index: Int) {
-        val list = _tracks.value
+        val list = _tracksSnapshot()
         if (index !in list.indices) return
         player.setQueue(list, index)
     }
@@ -183,7 +180,7 @@ class PlayerViewModel @Inject constructor(
     }
 
     private suspend fun restoreIfNeeded() {
-        val tracks = _tracks.value
+        val tracks = _tracksSnapshot()
         if (tracks.isEmpty()) return
         val state = restore.restore.first() ?: return
         val byId = tracks.associateBy { it.id }
@@ -203,6 +200,8 @@ class PlayerViewModel @Inject constructor(
         super.onCleared()
         // 不释放 player：它是 Application 级单例，界面销毁不代表播放结束。
     }
+
+    private fun _tracksSnapshot(): List<Track> = catalog.tracks.value
 
     private companion object {
         const val RESTORE_PERSIST_DEBOUNCE_MS = 2000L

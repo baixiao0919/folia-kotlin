@@ -9,6 +9,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,9 +18,12 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.folia.domain.model.PlaybackStatus
 import dev.folia.domain.model.Track
 import dev.folia.player.service.PlaybackService
+import dev.folia.player.state.home.HomeCard
+import dev.folia.player.state.home.HomeCardType
 import dev.folia.player.ui.PlayerViewModel
-import dev.folia.player.ui.library.LibraryScreen
 import dev.folia.player.ui.player.PlayerScreen
+import dev.folia.player.ui.screen.home.CollectionScreen
+import dev.folia.player.ui.screen.home.HomeScreen
 import dev.folia.player.ui.search.SearchScreen
 import dev.folia.player.ui.settings.SettingsScreen
 import dev.folia.player.ui.settings.ThemeViewModel
@@ -55,7 +60,37 @@ class MainActivity : ComponentActivity() {
 }
 
 /** 顶层目的地：页面之间只通过回调通信，互不持有对方；返回键按栈逐层退出。 */
-private enum class Screen { Library, Search, Player, Tone, Settings }
+private enum class Screen { Home, Search, Collection, Player, Tone, Settings }
+
+/** 集合页参数（首页卡）跨进程重建保存：曲库内容驱动，不含可失效句柄；null 表示未打开集合页。 */
+private val CollectionSaver = Saver<HomeCard?, Map<String, Any>>(
+    save = { card ->
+        card?.let {
+            mapOf(
+                "id" to it.id,
+                "name" to it.name,
+                "type" to it.type.name,
+                "description" to it.description,
+                "coverAlbumId" to it.coverAlbumId,
+                "isVirtual" to it.isVirtual,
+                "trackIds" to ArrayList(it.trackIds),
+            )
+        }
+    },
+    restore = { saved ->
+        @Suppress("UNCHECKED_CAST")
+        HomeCard(
+            id = saved["id"] as String,
+            name = saved["name"] as String,
+            type = HomeCardType.valueOf(saved["type"] as String),
+            trackIds = saved["trackIds"] as List<String>,
+            trackCount = (saved["trackIds"] as List<String>).size,
+            description = saved["description"] as String,
+            coverAlbumId = saved["coverAlbumId"] as Long,
+            isVirtual = saved["isVirtual"] as Boolean,
+        )
+    },
+)
 
 @Composable
 private fun AppNav(
@@ -63,7 +98,11 @@ private fun AppNav(
     themeViewModel: ThemeViewModel,
     tracks: List<Track>,
 ) {
-    var backStack by rememberSaveable { mutableStateOf(intArrayOf(Screen.Library.ordinal)) }
+    var backStack by rememberSaveable { mutableStateOf(intArrayOf(Screen.Home.ordinal)) }
+    // 当前打开的集合（首页卡）：栈顶是 Collection 时必有值。
+    var collection by rememberSaveable(stateSaver = CollectionSaver) { mutableStateOf<HomeCard?>(null) }
+    // 首页搜索框提交的词：搜索页以它起步（PC runSearch → SearchWorkspace）。
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val current = Screen.entries[backStack.last()]
 
     fun navigate(screen: Screen) {
@@ -77,14 +116,39 @@ private fun AppNav(
     BackHandler(enabled = backStack.size > 1) { back() }
 
     when (current) {
-        Screen.Library -> LibraryScreen(
+        Screen.Home -> HomeScreen(
             onOpenSettings = { navigate(Screen.Settings) },
-            onOpenSearch = { navigate(Screen.Search) },
+            onOpenSearch = { query ->
+                searchQuery = query
+                navigate(Screen.Search)
+            },
             onOpenPlayer = { navigate(Screen.Player) },
+            onOpenCollection = { card ->
+                collection = card
+                navigate(Screen.Collection)
+            },
         )
+
+        Screen.Collection -> {
+            val card = collection
+            if (card == null) {
+                back()
+            } else {
+                CollectionScreen(
+                    card = card,
+                    tracks = tracks,
+                    loadCover = viewModel::loadCover,
+                    onBack = ::back,
+                    onPlay = { list, startIndex ->
+                        viewModel.playQueue(list, startIndex)
+                    },
+                )
+            }
+        }
 
         Screen.Search -> SearchScreen(
             tracks = tracks,
+            initialQuery = searchQuery,
             onBack = ::back,
             onPick = { track ->
                 // 搜索结果真实播放：以当前曲库为队列、命中曲为起点

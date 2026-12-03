@@ -17,6 +17,10 @@ data class Track(
     val durationMs: Long,
     /** MediaStore 专辑 ID；-1 表示未知。封面按它加载（G4 最小增量）。 */
     val albumId: Long = -1,
+    /** 文件所在父目录（MediaStore DATA 截去文件名）。首页「文件夹」分组用，纯展示不用于访问。 */
+    val folderPath: String = "",
+    /** 加入媒体库的时间（秒）。组封面取「最近加入、带封面的那首」，对齐 PC getLocalCoverUrl。 */
+    val dateAddedSeconds: Long = 0,
 ) {
     val displaySubtitle: String
         get() = if (artist.isBlank()) album else artist
