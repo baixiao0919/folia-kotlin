@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: 构建并发布 Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 设置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: 设置 Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: 安装 SDK 组件
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.0.12077973" \
+            "cmake;3.22.1"
+
+      - name: 缓存 Gradle 依赖
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 构建 Release APK
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: 重命名产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          if [[ -z "$APK" ]]; then
+            echo "找不到 Release APK"; exit 1
+          fi
+          cp "$APK" "folia-${GITHUB_REF_NAME}.apk"
+          ls -lh "folia-${GITHUB_REF_NAME}.apk"
+
+      - name: 创建 GitHub Release 并上传 APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Folia ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: folia-${{ github.ref_name }}.apk
+          body: |
+            ## Folia ${{ github.ref_name }}
+
+            由 CI 自动构建发布。
+
+            - 构建产物：`folia-${{ github.ref_name }}.apk`（Release 构建，未签名）
+            - 变更记录由 GitHub 根据提交自动生成
+
+            > 说明：当前 APK 未配置签名，如需正式分发请先在项目中配置 signingConfig。
