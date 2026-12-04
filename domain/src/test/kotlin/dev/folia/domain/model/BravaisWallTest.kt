@@ -1,0 +1,138 @@
+package dev.folia.domain.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 契约 12 号 §2/§3 的几何自检：模板铺满、朝向稳定、无限拼贴覆盖、窗位洗牌、透光面。
+ */
+class BravaisWallTest {
+
+    @Test
+    fun `每套模板的每种镜像都正好铺满 12x8 的块`() {
+        // 16 种朝向都要按格子逐一覆盖，且不重叠——这是「块 = 12 slot，没有砖缝」的前提。
+        for (column in 0 until 4) {
+            for (row in 0 until 16) {
+                val grid = Array(BravaisMetrics.BLOCK_ROWS) { BooleanArray(BravaisMetrics.BLOCK_COLS) }
+                val slots = BravaisWall.template(column, row)
+                assertEquals(12, slots.size)
+                slots.forEach { rect ->
+                    for (y in rect.y until rect.y + rect.rows) {
+                        for (x in rect.x until rect.x + rect.cols) {
+                            assertTrue("越界 ($x,$y)", x in 0 until BravaisMetrics.BLOCK_COLS && y in 0 until BravaisMetrics.BLOCK_ROWS)
+                            assertTrue("重叠 ($x,$y) 朝向 ${BravaisWall.orientation(column, row)}", !grid[y][x])
+                            grid[y][x] = true
+                        }
+                    }
+                }
+                assertTrue("有空格 朝向 ${BravaisWall.orientation(column, row)}", grid.all { rowCells -> rowCells.all { it } })
+            }
+        }
+    }
+
+    @Test
+    fun `朝向对同一坐标稳定、相邻块不同`() {
+        assertEquals(BravaisWall.orientation(3, 5), BravaisWall.orientation(3, 5))
+        // 模板按 column + row × 2 递推：右邻与下邻必然换模板。
+        assertTrue(BravaisWall.orientation(0, 0) / 4 != BravaisWall.orientation(1, 0) / 4)
+        assertTrue(BravaisWall.orientation(0, 0) / 4 != BravaisWall.orientation(0, 1) / 4)
+    }
+
+    @Test
+    fun `slot 的世界坐标按 pitch 展开、宽高扣掉格缝`() {
+        val slot = BravaisWall.blockSlots(0, 0).first()
+        assertEquals(0f, slot.x)
+        assertEquals(0f, slot.y)
+        // 模板 0 的首个 slot 是 3×2 格：宽 = 3 × 136 − 8。
+        assertEquals(3 * BravaisMetrics.PITCH - BravaisMetrics.GAP, slot.width, 0.001f)
+        assertEquals(2 * BravaisMetrics.PITCH - BravaisMetrics.GAP, slot.height, 0.001f)
+
+        val second = BravaisWall.blockSlots(1, 0)
+        assertTrue(second.all { it.x >= BravaisMetrics.blockWidth })
+    }
+
+    @Test
+    fun `负块坐标也取到合法模板`() {
+        val slots = BravaisWall.blockSlots(-2, -3)
+        assertEquals(12, slots.size)
+        assertTrue(slots.all { it.x < 0f && it.y < 0f })
+    }
+
+    @Test
+    fun `无限拼贴让每一项至少出现一次`() {
+        for (count in 1..30) {
+            val seen = HashSet<Int>()
+            val period = BravaisWall.wrapPeriod(count, 0)
+            for (row in 0 until period.blockRows) {
+                for (column in 0 until period.blocksPerRow) {
+                    BravaisWall.blockSlots(column, row).forEach { slot ->
+                        BravaisWall.wrapIndex(slot, count, 0)?.let { seen += it }
+                    }
+                }
+            }
+            assertEquals("itemCount=$count 没有盖满", count, seen.size)
+        }
+    }
+
+    @Test
+    fun `起点偏移让起点 slot 显示第 0 项`() {
+        val start = BravaisWall.blockSlots(0, 0)[2]
+        for (count in 1..12) {
+            val offset = BravaisWall.startWrapOffset(start, count, 0)
+            assertEquals(0, BravaisWall.itemIndex(start, count, 0, offset))
+        }
+    }
+
+    @Test
+    fun `部分透明的窗是洗牌前缀：k 加一只多扣一个，且窗位不显示内容`() {
+        val shuffle = BravaisWall.slotShuffle(1, 2)
+        assertEquals(12, shuffle.distinct().size)
+        for (k in 1..6) {
+            val reserved = BravaisWall.reservedSlots(1, 2, k)
+            assertEquals(k, reserved.size)
+            assertEquals(shuffle.take(k), reserved)
+        }
+        val mask = BravaisWall.reservedMask(1, 2, 3)
+        BravaisWall.blockSlots(1, 2).forEachIndexed { index, slot ->
+            if (mask[index]) assertNull(BravaisWall.wrapIndex(slot, 10, 3))
+        }
+    }
+
+    @Test
+    fun `开窗后内容会跳过窗位、块容量减少`() {
+        val period = BravaisWall.wrapPeriod(24, 4)
+        assertEquals(8, period.perBlock)
+        val filled = BravaisWall.blockSlots(0, 0).count { BravaisWall.wrapIndex(it, 24, 4) != null }
+        assertEquals(8, filled)
+    }
+
+    @Test
+    fun `缩放档位按视口宽度断点`() {
+        assertEquals(0.44f, BravaisMetrics.scaleFor(390f))
+        assertEquals(0.54f, BravaisMetrics.scaleFor(900f))
+        assertEquals(0.65f, BravaisMetrics.scaleFor(1200f))
+    }
+
+    @Test
+    fun `透光面规则：实色全画框、全透明内容只留标题、窗只来自部分透明`() {
+        assertEquals(BravaisTileKind.CONTENT, BravaisWall.tileKind(hasItem = true, reserved = true))
+        assertEquals(BravaisTileKind.WINDOW, BravaisWall.tileKind(hasItem = false, reserved = true))
+        assertEquals(BravaisTileKind.WALL, BravaisWall.tileKind(hasItem = false, reserved = false))
+
+        assertTrue(BravaisWall.isSeeThrough(LibraryWallLook.CLEAR, BravaisTileKind.CONTENT))
+        assertTrue(!BravaisWall.isSeeThrough(LibraryWallLook.PARTIAL, BravaisTileKind.CONTENT))
+        assertTrue(BravaisWall.isPlateHole(BravaisTileKind.WINDOW, seeThrough = false))
+        assertTrue(BravaisWall.isPlateHole(BravaisTileKind.CONTENT, seeThrough = true))
+        assertTrue(!BravaisWall.drawsPlates(LibraryWallLook.SOLID))
+        assertTrue(BravaisWall.drawsPlates(LibraryWallLook.PARTIAL))
+    }
+
+    @Test
+    fun `世界层 transform 是墙与磁贴共用的一份`() {
+        val transform = BravaisWorldTransform(scale = 0.5f, x = 10f, y = 20f)
+        assertEquals(60f, transform.screenX(100f), 0.001f)
+        assertEquals(70f, transform.screenY(100f), 0.001f)
+    }
+}

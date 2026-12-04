@@ -13,20 +13,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.folia.domain.model.PlaybackStatus
 import dev.folia.domain.model.Track
+import dev.folia.domain.model.isBravaisActive
 import dev.folia.player.service.PlaybackService
 import dev.folia.player.state.home.HomeCard
 import dev.folia.player.state.home.HomeCardType
 import dev.folia.player.ui.PlayerViewModel
 import dev.folia.player.ui.player.PlayerScreen
+import dev.folia.player.ui.screen.home.BravaisCollectionScreen
 import dev.folia.player.ui.screen.home.CollectionScreen
 import dev.folia.player.ui.screen.home.HomeScreen
 import dev.folia.player.ui.search.SearchScreen
 import dev.folia.player.ui.settings.SettingsScreen
 import dev.folia.player.ui.settings.ThemeViewModel
+import dev.folia.player.ui.state.suite.LibrarySuiteViewModel
 import dev.folia.player.ui.theme.FoliaThemeRoot
 import dev.folia.player.ui.tone.ToneScreen
 
@@ -97,6 +101,7 @@ private fun AppNav(
     viewModel: PlayerViewModel,
     themeViewModel: ThemeViewModel,
     tracks: List<Track>,
+    suiteViewModel: LibrarySuiteViewModel = hiltViewModel(),
 ) {
     var backStack by rememberSaveable { mutableStateOf(intArrayOf(Screen.Home.ordinal)) }
     // 当前打开的集合（首页卡）：栈顶是 Collection 时必有值。
@@ -104,6 +109,8 @@ private fun AppNav(
     // 首页搜索框提交的词：搜索页以它起步（PC runSearch → SearchWorkspace）。
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val current = Screen.entries[backStack.last()]
+    // 生效 suite：导航只读它决定「这一屏由谁画」，永不写它（契约 13 号 B11）。
+    val activeSuite by suiteViewModel.active.collectAsStateWithLifecycle()
 
     fun navigate(screen: Screen) {
         backStack = backStack + screen.ordinal
@@ -133,6 +140,16 @@ private fun AppNav(
             val card = collection
             if (card == null) {
                 back()
+            } else if (isBravaisActive(activeSuite)) {
+                // 点歌单 = 在 bravais 这一套主题里翻到 collection 层（仍铺墙，−4°），不切 suite。
+                BravaisCollectionScreen(
+                    card = card,
+                    tracks = tracks,
+                    loadCover = viewModel::loadCover,
+                    onBack = ::back,
+                    onPlay = { list, startIndex -> viewModel.playQueue(list, startIndex) },
+                    onOpenPlayer = { navigate(Screen.Player) },
+                )
             } else {
                 CollectionScreen(
                     card = card,

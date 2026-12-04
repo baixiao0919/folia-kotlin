@@ -1,0 +1,126 @@
+package dev.folia.player.ui.screen.home
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.folia.player.state.home.HomeCard
+import dev.folia.player.state.home.HomeCardType
+import dev.folia.player.state.home.HomeContent
+import dev.folia.player.ui.feature.bravais.BravaisCardUi
+import dev.folia.player.ui.feature.bravais.BravaisHomeSurface
+import dev.folia.player.ui.feature.bravais.BravaisSection
+import dev.folia.player.ui.kit.FoliaEmptyState
+import dev.folia.player.ui.kit.FoliaLoadingState
+import dev.folia.player.ui.state.suite.LibraryWallLookViewModel
+import dev.folia.player.ui.theme.FoliaSpacing
+import dev.folia.player.ui.theme.FoliaTheme
+
+/**
+ * Bravais 首页（suite 级 screen）：墙面 + 缝 + 悬浮播放条。
+ *
+ * 这是 bravais 的唯一入口，**只有这里注入 [LibraryWallLookViewModel]**；
+ * grid 首页与外壳 Composable 完全不碰 Wall Look（契约 11 号 B1）。
+ * 空态 / 加载复用 kit 的 [FoliaEmptyState]，不再各写一套。
+ */
+@Composable
+fun BravaisHomeScreen(
+    content: HomeContent,
+    scanning: Boolean,
+    loadCover: suspend (Long, Int) -> Bitmap?,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSearch: (String) -> Unit,
+    onOpenPlayer: () -> Unit,
+    onOpenCollection: (HomeCard) -> Unit,
+    wallLookViewModel: LibraryWallLookViewModel = hiltViewModel(),
+) {
+    val wallLook by wallLookViewModel.state.collectAsStateWithLifecycle()
+    val ready = content as? HomeContent.Ready
+    val cardsBySection = ready?.toBravaisSections().orEmpty()
+    val isEmpty = content == HomeContent.Empty || (ready != null && ready.isEmpty())
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(FoliaTheme.colors.background),
+    ) {
+        BravaisHomeSurface(
+            cardsBySection = cardsBySection,
+            wallLook = wallLook,
+            loadCover = loadCover,
+            onSelectCard = { selected ->
+                ready?.allCards()?.firstOrNull { it.id == selected.id }?.let(onOpenCollection)
+            },
+            onOpenSearch = { onOpenSearch("") },
+            onOpenSettings = onOpenSettings,
+            onOpenPlayer = onOpenPlayer,
+        )
+
+        when {
+            content == HomeContent.Loading -> FoliaLoadingState(
+                label = "正在读取曲库…",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 40.dp),
+            )
+
+            isEmpty -> FoliaEmptyState(
+                message = if (scanning) "正在扫描媒体库…" else "媒体库里没有找到音乐",
+                actionLabel = if (scanning) null else "重新扫描",
+                onAction = onRefresh,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 40.dp),
+            )
+        }
+
+        HomePlayerBar(
+            onOpenPlayer = onOpenPlayer,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = FoliaSpacing.md, vertical = FoliaSpacing.sm),
+        )
+    }
+}
+
+/** 数据投影：state 层的 HomeCard → feature 的 BravaisCardUi（feature 不认 state 类型）。 */
+private fun HomeContent.Ready.toBravaisSections(): Map<BravaisSection, List<BravaisCardUi>> = mapOf(
+    BravaisSection.PLAYLISTS to foliaCards.map { it.toBravaisUi() },
+    BravaisSection.ALBUMS to albums.map { it.toBravaisUi() },
+    BravaisSection.FOLDERS to folders.map { it.toBravaisUi() },
+    BravaisSection.ARTISTS to artists.map { it.toBravaisUi() },
+)
+
+private fun HomeContent.Ready.allCards(): List<HomeCard> =
+    foliaCards + folders + albums + artists
+
+private fun HomeContent.Ready.isEmpty(): Boolean =
+    foliaCards.isEmpty() && folders.isEmpty() && albums.isEmpty() && artists.isEmpty()
+
+private fun HomeCard.toBravaisUi(): BravaisCardUi = BravaisCardUi(
+    id = id,
+    name = name,
+    subtitle = description.ifBlank { type.bravaisLabel() },
+    tag = type.bravaisLabel(),
+    coverAlbumId = coverAlbumId,
+    trackCount = trackCount,
+)
+
+private fun HomeCardType.bravaisLabel(): String = when (this) {
+    HomeCardType.ALL_SONGS -> "全部"
+    HomeCardType.FOLDER -> "文件夹"
+    HomeCardType.ALBUM -> "专辑"
+    HomeCardType.ARTIST -> "歌手"
+    HomeCardType.PLAYLIST -> "歌单"
+}

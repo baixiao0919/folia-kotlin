@@ -1,0 +1,194 @@
+package dev.folia.player.ui.feature.bravais
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import dev.folia.domain.model.BravaisSeamLevel
+import dev.folia.domain.model.BravaisSeamSpec
+import dev.folia.domain.model.BravaisSeamVariant
+import dev.folia.domain.model.BravaisSurface
+import dev.folia.domain.model.LibraryWallLook
+import dev.folia.domain.model.LibraryWallLookState
+import dev.folia.player.ui.theme.FoliaSpacing
+import dev.folia.player.ui.theme.FoliaTheme
+import dev.folia.player.ui.theme.FoliaType
+
+/**
+ * 一级页签（sonnet `HomeViewTab` 的 7 个）。
+ * [glyph] 是「一个字」短形（bravaisSeamTabLabels.abbreviateSeamTabLabel 的中文结果）：
+ * 歌单 / 本地 / 专辑 / Navidrome / 电台 / 云盘 / 探索 → 歌 / 本 / 专 / N / 电 / 云 / 探。
+ */
+enum class BravaisViewTab(val key: String, val label: String, val glyph: String) {
+    PLAYLIST("playlist", "歌单", "歌"),
+    LOCAL("local", "本地", "本"),
+    ALBUMS("albums", "专辑", "专"),
+    NAVIDROME("navidrome", "Navidrome", "N"),
+    RADIO("radio", "电台", "电"),
+    CLOUD("cloud", "云盘", "云"),
+    EXPLORE("explore", "探索", "探"),
+}
+
+/** 二级切换（`local` 页签下的本地四行：文件夹 / 专辑 / 歌手 / 歌单）。 */
+enum class BravaisSection(val key: String, val label: String) {
+    FOLDERS("folders", "文件夹"),
+    ALBUMS("albums", "专辑"),
+    ARTISTS("artists", "歌手"),
+    PLAYLISTS("playlists", "歌单"),
+}
+
+/** bravais 卡片的 UI 模型（feature 不依赖 state 层类型，契约 03 号 §4）。 */
+data class BravaisCardUi(
+    val id: String,
+    val name: String,
+    val subtitle: String,
+    val tag: String,
+    val coverAlbumId: Long,
+    val trackCount: Int,
+)
+
+/** 播放条是浮层：缝的底部工具列给它让位（约胶囊高 + 上下外边距）。 */
+private val PlayerClearance = 88.dp
+
+/**
+ * Bravais 首页 surface：一面墙（[BravaisStage]）+ 墙正中间裂开的缝（[BravaisSeam]）。
+ *
+ * 与 grid 首页**并列**：这套 surface 自己画墙、自己排磁贴、自己导航；
+ * 两者唯一共享的是底部播放条（在 HomeScreen 里统一叠加）。
+ *
+ * 页签是 7 个一级页签（playlist / local / albums / navidrome / radio / cloud / explore）；
+ * `local` 下再挂 4 个二级切换（文件夹 / 专辑 / 歌手 / 歌单）。
+ */
+@Composable
+fun BravaisHomeSurface(
+    cardsBySection: Map<BravaisSection, List<BravaisCardUi>>,
+    wallLook: LibraryWallLookState,
+    loadCover: suspend (Long, Int) -> Bitmap?,
+    onSelectCard: (BravaisCardUi) -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenPlayer: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var tab by rememberSaveable { mutableStateOf(BravaisViewTab.PLAYLIST) }
+    var section by rememberSaveable { mutableStateOf(BravaisSection.FOLDERS) }
+    // -1 = 跟随视口默认（窄屏书脊 / 宽屏完整信息条）；其它值是用户手动展开 / 收起的档位。
+    var levelOverride by rememberSaveable { mutableStateOf(-1) }
+
+    // 一级页签 → 墙内容：本地只有歌单 / 专辑 / 文件夹 / 歌手，其余页签空墙（提示）。
+    val cards = when (tab) {
+        BravaisViewTab.PLAYLIST -> cardsBySection[BravaisSection.PLAYLISTS].orEmpty()
+        BravaisViewTab.LOCAL -> cardsBySection[section].orEmpty()
+        BravaisViewTab.ALBUMS -> cardsBySection[BravaisSection.ALBUMS].orEmpty()
+        else -> emptyList()
+    }
+    val density = LocalDensity.current.density
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthDp = constraints.maxWidth / density
+        val autoLevel = BravaisSeamSpec.defaultLevel(widthDp)
+        val level = if (levelOverride < 0) autoLevel else BravaisSeamLevel.entries[levelOverride]
+
+        BravaisStage(
+            items = cards,
+            look = wallLook,
+            loadCover = loadCover,
+            onSelectItem = onSelectCard,
+            surface = BravaisSurface.HOME,
+            seamLevel = level,
+            modifier = Modifier.fillMaxSize(),
+            seamLabel = tab.label,
+            seam = {
+                BravaisSeam(
+                    model = BravaisSeamModel(
+                        variant = BravaisSeamSpec.variant(BravaisSurface.HOME, level),
+                        // short 是一字短形：书脊放不下全名时用它（源码 bravaisSeamTabLabels）。
+                        tabs = BravaisViewTab.entries.map {
+                            BravaisSeamTab(key = it.key, label = it.label, short = it.glyph)
+                        },
+                        selectedTabKey = tab.key,
+                        sections = if (tab == BravaisViewTab.LOCAL) {
+                            BravaisSection.entries.map { BravaisSeamTab(key = it.key, label = it.label) }
+                        } else {
+                            emptyList()
+                        },
+                        selectedSectionKey = section.key,
+                    ),
+                    actions = BravaisSeamActions(
+                        // 窄屏默认书脊：点一下展开；再点收起（回到视口默认）。
+                        onToggleLevel = {
+                            levelOverride = when (level) {
+                                BravaisSeamLevel.FULL -> BravaisSeamLevel.SPINE.ordinal
+                                else -> BravaisSeamLevel.FULL.ordinal
+                            }
+                        },
+                        onSelectTab = { key ->
+                            BravaisViewTab.entries.firstOrNull { it.key == key }?.let { tab = it }
+                        },
+                        onSelectSection = { key ->
+                            BravaisSection.entries.firstOrNull { it.key == key }?.let { section = it }
+                        },
+                        onSearch = onOpenSearch,
+                        onSettings = onOpenSettings,
+                        onOpenPlayer = onOpenPlayer,
+                        onMore = onOpenSettings,
+                    ),
+                    compact = level == BravaisSeamLevel.SPINE,
+                    bottomInset = PlayerClearance,
+                    seeThrough = wallLook.look != LibraryWallLook.SOLID,
+                    seamClear = wallLook.seamClear,
+                )
+            },
+        )
+
+        if (cards.isEmpty()) {
+            // 空墙说明（BravaisWallHint）：缝两侧较宽的一边，等宽取右边（bravaisFrame.wallHintSpan）。
+            val seamW = BravaisSeamSpec.openWidth(BravaisSurface.HOME, level, widthDp)
+            EmptyWallHint(
+                tab = tab,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = (widthDp / 2f + seamW / 2f + FoliaSpacing.sm.value).dp,
+                    ),
+            )
+        }
+    }
+}
+
+/** 空墙说明（BravaisWallHint）：只在没有内容时出现，位置与 sonnet 一致——居中，不挡住缝。 */
+@Composable
+private fun EmptyWallHint(tab: BravaisViewTab, modifier: Modifier = Modifier) {
+    val colors = FoliaTheme.colors
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = "${tab.label} · 0 个",
+                color = colors.textTertiary,
+                fontSize = FoliaType.hint,
+                fontWeight = FontWeight.Medium,
+            )
+            Spacer(Modifier.height(FoliaSpacing.sm))
+            Text(
+                text = "这里还没有内容",
+                color = colors.primary.copy(alpha = 0.4f),
+                fontSize = FoliaType.row,
+            )
+        }
+    }
+}
