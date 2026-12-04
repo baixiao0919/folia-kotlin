@@ -70,6 +70,11 @@ object BravaisFrameGeometry {
      * 计算一帧。锚点 [anchorX] 为 null 或开口 [openWidth] ≤ 0 时缝合拢：两半墙重合，缝不可见。
      *
      * [contentWidth] 是缝里内容按多少宽度排版（翻转不重排，所以不等于开口宽度）；只影响 [BravaisFrame.contentOpacity]。
+     *
+     * [cameraOpenWidth] 是**相机让位**用的开口宽度，独立于 [openWidth]：
+     * 契约 18 号 §4.2 要求缝宽 0.36s、两半墙让位 0.42s 两条补间错开收尾，
+     * 所以同一帧里可以让「缝已经开到 0.36s 的位置」而「墙还停在 0.42s 的稍慢位置」。
+     * 不传时等于 [openWidth]（闭合补间共用一条时钟，向后兼容）。
      */
     fun compute(
         center: BravaisWorldPoint,
@@ -80,12 +85,13 @@ object BravaisFrameGeometry {
         openWidth: Float,
         contentWidth: Float = openWidth,
         edge: Float = SEAM_EDGE_MARGIN,
+        cameraOpenWidth: Float = openWidth,
     ): BravaisFrame {
         val lineX = viewWidth / 2f
         val cameraX = lineX - center.x * scale
         val cameraY = viewHeight / 2f - center.y * scale
 
-        if (anchorX == null || openWidth <= 0f) {
+        if (anchorX == null || (openWidth <= 0f && cameraOpenWidth <= 0f)) {
             return BravaisFrame(
                 scale = scale,
                 leftX = cameraX,
@@ -106,17 +112,20 @@ object BravaisFrameGeometry {
         // seamPlan.geometryOnAxis：靠近视口边缘时开口被挤窄，出屏时归零（collapsed）。
         val room = min(seamScreenX, viewWidth - seamScreenX) - edge
         val width = max(0f, min(openWidth, room * 2f))
+        // 相机让位分量单独钳一次：它与 [width] 只差补间进度，不允许越过视口边界。
+        val cameraWidth = max(0f, min(cameraOpenWidth, room * 2f))
         val collapsed = openWidth > 1f && width < 2f
         val sideLeft = seamScreenX < lineX
         // contentOpacity：原型的 (开口 / 排版宽度 − .35) / .65，开到三成五以下就看不见。
         val opacity = ((width / max(contentWidth, 1f) - 0.35f) / 0.65f).coerceIn(0f, 1f)
 
         // 两半墙各让开半个**实际**开口 + 半个 gap（getSeamSplitOffsets 的 pad）；收起时两半正好贴合。
-        val pad = (BravaisMetrics.GAP / 2f) * scale * min(1f, width / 16f)
+        // 让位用 [cameraWidth]（0.42s 时钟），缝宽用 [width]（0.36s 时钟），两条补间各走各的。
+        val cameraPad = (BravaisMetrics.GAP / 2f) * scale * min(1f, cameraWidth / 16f)
         return BravaisFrame(
             scale = scale,
-            leftX = cameraX - width / 2f - pad,
-            rightX = cameraX + width / 2f + pad,
+            leftX = cameraX - cameraWidth / 2f - cameraPad,
+            rightX = cameraX + cameraWidth / 2f + cameraPad,
             layerY = cameraY,
             seamScreenX = seamScreenX,
             seamLeft = seamScreenX - width / 2f,

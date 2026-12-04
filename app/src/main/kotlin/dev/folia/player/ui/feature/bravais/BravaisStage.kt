@@ -1,6 +1,10 @@
 package dev.folia.player.ui.feature.bravais
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,10 +27,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -53,25 +68,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import androidx.compose.ui.unit.sp
 import dev.folia.domain.model.BravaisFrame
 import dev.folia.domain.model.BravaisFrameGeometry
 import dev.folia.domain.model.BravaisMetrics
+import dev.folia.domain.model.BravaisReflow
+import dev.folia.domain.model.BravaisMotion
 import dev.folia.domain.model.BravaisSeamLevel
 import dev.folia.domain.model.BravaisSeamSpec
 import dev.folia.domain.model.BravaisSlot
 import dev.folia.domain.model.BravaisSurface
+import dev.folia.domain.model.BravaisTexture
 import dev.folia.domain.model.BravaisTileKind
 import dev.folia.domain.model.BravaisWall
 import dev.folia.domain.model.BravaisWorldPoint
 import dev.folia.domain.model.LibraryWallLook
 import dev.folia.domain.model.LibraryWallLookState
 import dev.folia.domain.model.LibraryWallLookRules
+import dev.folia.player.ui.gesture.WallPanMotion
 import dev.folia.player.ui.kit.FoliaCover
 import dev.folia.player.ui.kit.foliaClickable
 import dev.folia.player.ui.kit.sampleCoverFor
 import dev.folia.player.ui.theme.FoliaRadius
 import dev.folia.player.ui.theme.FoliaTheme
+import kotlinx.coroutines.delay
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
@@ -105,21 +127,77 @@ fun BravaisStage(
     seamLevel: BravaisSeamLevel,
     modifier: Modifier = Modifier,
     seamLabel: String = "",
+    reducedMotion: Boolean = dev.folia.player.ui.theme.LocalReducedMotion.current,
+    /** 正在播放的卡 id：非它一律「熄灯」压到 82%（契约 18 号 §5.1 `.is-lights-out`）。null = 不熄灯。 */
+    currentCardId: String? = null,
+    /** 精简装饰档（`.is-performance`）：去噪点、去暗角、去大投影，保低端 GPU 帧率。 */
+    performanceMode: Boolean = dev.folia.player.ui.theme.LocalPerformanceMode.current,
+    /** 首页动态背景（倾斜）：`disable_home_dynamic_background` 关掉时整层不转。 */
+    dynamicBackground: Boolean = true,
     seam: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = FoliaTheme.colors
+    val isDark = colors.isDark
     val density = LocalDensity.current.density
 
     BoxWithConstraints(modifier = modifier.fillMaxSize().clipToBounds()) {
         val widthDp = constraints.maxWidth / density
         val heightDp = constraints.maxHeight / density
-        val scale = remember(widthDp) { BravaisMetrics.scaleFor(widthDp) }
+        // 基准档（getBravaisScale）；用户捏合产生的是「相对基准档的倍率」，夹在 0.45~2.6（契约 22 号 §4.2）。
+        val baseScale = remember(widthDp) { BravaisMetrics.scaleFor(widthDp) }
+        var zoom by rememberSaveable(surface) { mutableStateOf(1f) }
+        val scale = baseScale * zoom
         val reserved = remember(look.look, look.windowsPerBlock) {
             LibraryWallLookRules.visibleWindows(look.look, look.windowsPerBlock)
         }
         // 缝宽与倾斜都来自契约的纯规则：缝留出多少、整层转多少度，只在这一处决定。
-        val openWidthDp = BravaisSeamSpec.openWidth(surface, seamLevel, widthDp)
-        val tilt = BravaisSeamSpec.tiltDeg(surface)
+        val targetOpenWidth = BravaisSeamSpec.openWidth(surface, seamLevel, widthDp)
+        // 契约 18 号 §4.2：缝开口 0.36s、两半墙让位 0.42s，两条补间错开收尾（差 0.06s 看得见）。
+        val seamEasing = remember { CubicBezierEasing(0.4f, 0f, 0.2f, 1f) }
+        val reflowEasing = remember {
+            CubicBezierEasing(
+                BravaisMotion.REFLOW_EASING[0],
+                BravaisMotion.REFLOW_EASING[1],
+                BravaisMotion.REFLOW_EASING[2],
+                BravaisMotion.REFLOW_EASING[3],
+            )
+        }
+        val seamOpen by animateFloatAsState(
+            targetValue = targetOpenWidth,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) 0 else BravaisMotion.SEAM_TWEEN_MS,
+                easing = seamEasing,
+            ),
+            label = "bravaisSeamOpen",
+        )
+        val cameraOpen by animateFloatAsState(
+            targetValue = targetOpenWidth,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) 0 else BravaisMotion.CAMERA_TWEEN_MS,
+                easing = seamEasing,
+            ),
+            label = "bravaisSeamCamera",
+        )
+        // 契约 18 号 §4.3：入 0.95s + 延迟 0.12s，出 0.5s，缓动 [.45,0,.2,1]；
+        // 降级动效 / 有限拼贴时不倾斜（resolveTiltDeg 返回 0，自然回正）。
+        val tiltTarget = if (!dynamicBackground) {
+            0f
+        } else {
+            BravaisMotion.resolveTiltDeg(
+                baseDeg = BravaisSeamSpec.tiltDeg(surface),
+                reducedMotion = reducedMotion,
+            )
+        }
+        val tiltEasing = remember { CubicBezierEasing(0.45f, 0f, 0.2f, 1f) }
+        val tilt by animateFloatAsState(
+            targetValue = tiltTarget,
+            animationSpec = tween(
+                durationMillis = if (reducedMotion) 0 else BravaisMotion.tiltDurationMs(tiltTarget),
+                delayMillis = if (reducedMotion) 0 else BravaisMotion.tiltDelayMs(tiltTarget),
+                easing = tiltEasing,
+            ),
+            label = "bravaisTilt",
+        )
 
         // 视图中心（世界 dp）：拖动改它，相机 = lineX − center.x × scale。
         // 换 surface（首页 ↔ 歌单）重新裂开在中间，不带着上一层拖出去的锚点。
@@ -129,7 +207,7 @@ fun BravaisStage(
         var anchorX by rememberSaveable(surface) { mutableStateOf<Float?>(null) }
 
         // 首次展开：锚点取离视图中心最近的块边界，相机让位把缝带到正中（blockSeamPlan 的居中结果）。
-        if (openWidthDp > 0f && anchorX == null) {
+        if (targetOpenWidth > 0f && anchorX == null) {
             val boundary = BravaisFrameGeometry.nearestSeamBoundaryX(centerX)
             anchorX = boundary
             centerX = boundary
@@ -138,16 +216,62 @@ fun BravaisStage(
         val center = BravaisWorldPoint(centerX, centerY)
         val frame = BravaisFrameGeometry.compute(
             center = center,
-            anchorX = if (openWidthDp > 0f) anchorX else null,
+            anchorX = if (targetOpenWidth > 0f) anchorX else null,
             viewWidth = widthDp,
             viewHeight = heightDp,
             scale = scale,
-            openWidth = openWidthDp,
-            contentWidth = openWidthDp,
+            // 缝用 0.36s 时钟、相机让位用 0.42s 时钟；扫码窗口与竖轨都以视觉帧为准。
+            openWidth = seamOpen,
+            contentWidth = targetOpenWidth,
+            cameraOpenWidth = cameraOpen,
         )
 
-        val plan = remember(items, look.look, reserved, centerX, centerY, anchorX, frame, widthDp, heightDp) {
-            buildPlan(items, look.look, reserved, center, anchorX, frame, widthDp, heightDp)
+        // 聚焦卡展开（契约 18 号 §4.7 D7）：块内 12 张卡按让位表重排，块外不动。
+        // 展开只对「曲目卡」生效（首页的专辑/歌单卡是进层，不展开）。
+        var expandedSlotKey by remember(surface) { mutableStateOf<String?>(null) }
+        // 让位表要一直留到「收回动画走完」才撤：收起时先把 12 张卡插回原位，再清空。
+        var reflowSlotKey by remember(surface) { mutableStateOf<String?>(null) }
+        val reflowProgress = remember { Animatable(0f) }
+        LaunchedEffect(expandedSlotKey) {
+            val target = expandedSlotKey
+            if (target != null) {
+                reflowSlotKey = target
+                reflowProgress.animateTo(1f, tween(BravaisMotion.REFLOW_MS, easing = reflowEasing))
+            } else {
+                reflowProgress.animateTo(0f, tween(BravaisMotion.REFLOW_MS, easing = reflowEasing))
+                reflowSlotKey = null
+            }
+        }
+
+        val plan = remember(
+            items, look.look, reserved, centerX, centerY, anchorX, frame, widthDp, heightDp,
+            reflowSlotKey, expandedSlotKey, reflowProgress.value,
+        ) {
+            buildPlan(
+                items = items,
+                look = look.look,
+                reservedPerBlock = reserved,
+                center = center,
+                anchorX = anchorX,
+                frame = frame,
+                widthDp = widthDp,
+                heightDp = heightDp,
+                reflowSlotKey = reflowSlotKey,
+                expandedSlotKey = expandedSlotKey,
+                reflowProgress = reflowProgress.value,
+            )
+        }
+
+        // 契约 18 号 §4.1：换页签 / suite / 透光档 / 窗数 / 搜索进出 → 整墙翻牌波次。
+        // 只由这几项驱动；滚动换内容不翻牌（否则每次滑动整墙都在闪）。
+        val flipKey = FlipKey(surface, look.look, look.windowsPerBlock)
+        var flipEpoch by remember { mutableIntStateOf(0) }
+        var lastFlipKey by remember { mutableStateOf(flipKey) }
+        LaunchedEffect(flipKey) {
+            if (lastFlipKey != flipKey) {
+                lastFlipKey = flipKey
+                flipEpoch += 1
+            }
         }
 
         // 根节点底：实色档画墙面 + 光晕（屏幕固定，不随墙/倾斜走）。
@@ -156,20 +280,47 @@ fun BravaisStage(
                 drawRect(color = colors.background)
                 drawRect(
                     Brush.radialGradient(
-                        colors = listOf(colors.accent.copy(alpha = 0.16f), Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.12f),
-                        radius = size.maxDimension * 0.36f,
+                        colors = listOf(
+                            colors.accent.copy(alpha = BravaisTexture.HALO_PRIMARY_ALPHA),
+                            Color.Transparent,
+                        ),
+                        center = Offset(
+                            size.width * BravaisTexture.HALO_PRIMARY_X,
+                            size.height * BravaisTexture.HALO_PRIMARY_Y,
+                        ),
+                        radius = size.maxDimension * BravaisTexture.HALO_PRIMARY_RADIUS,
                     ),
                 )
                 drawRect(
                     Brush.radialGradient(
-                        colors = listOf(colors.secondary.copy(alpha = 0.20f), Color.Transparent),
-                        center = Offset(size.width * 0.86f, size.height * 0.82f),
-                        radius = size.maxDimension * 0.40f,
+                        colors = listOf(
+                            colors.secondary.copy(alpha = BravaisTexture.HALO_SECONDARY_ALPHA),
+                            Color.Transparent,
+                        ),
+                        center = Offset(
+                            size.width * BravaisTexture.HALO_SECONDARY_X,
+                            size.height * BravaisTexture.HALO_SECONDARY_Y,
+                        ),
+                        radius = size.maxDimension * BravaisTexture.HALO_SECONDARY_RADIUS,
+                    ),
+                )
+            }
+            // 暗角：78% 起压到 100%（`wall.css` 根节点的 radial-gradient）；透明档不压、精简档不画。
+            if (!performanceMode && look.look != LibraryWallLook.CLEAR) {
+                drawRect(
+                    Brush.radialGradient(
+                        0f to Color.Transparent,
+                        BravaisTexture.VIGNETTE_START to Color.Transparent,
+                        1f to Color.Black.copy(alpha = BravaisTexture.vignetteAlpha(isDark)),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                        radius = size.maxDimension * 0.72f,
                     ),
                 )
             }
         }
+
+        // 海报底色：`mix(bg 88%, ink)`，日光 `mix(bg 94%, ink)`（契约 18 号 §5.1）。
+        val posterTint = lerp(colors.background, colors.primary, BravaisTexture.posterTint(isDark))
 
         // 整层旋转：两半墙共用一个倾斜，绕「缝的右缘 + 视口半高」。
         Box(
@@ -189,8 +340,13 @@ fun BravaisStage(
                 transformX = frame.leftX,
                 transformY = frame.layerY,
                 scale = scale,
-                coverBackground = lerp(colors.background, colors.primary, 0.12f),
+                coverBackground = posterTint,
                 loadCover = loadCover,
+                flipEpoch = flipEpoch,
+                reducedMotion = reducedMotion,
+                currentCardId = currentCardId,
+                performanceMode = performanceMode,
+                isDark = isDark,
             )
             WallLayer(
                 tiles = plan.right,
@@ -198,8 +354,14 @@ fun BravaisStage(
                 transformX = frame.rightX,
                 transformY = frame.layerY,
                 scale = scale,
-                coverBackground = lerp(colors.background, colors.primary, 0.12f),
+                coverBackground = posterTint,
                 loadCover = loadCover,
+                flipEpoch = flipEpoch,
+                reducedMotion = reducedMotion,
+                currentCardId = currentCardId,
+                performanceMode = performanceMode,
+                isDark = isDark,
+                staggerBase = plan.left.size,
             )
         }
 
@@ -208,39 +370,194 @@ fun BravaisStage(
         val currentPlan = rememberUpdatedState(plan)
         val currentFrame = rememberUpdatedState(frame)
         val currentOnSelect = rememberUpdatedState(onSelectItem)
+        // 松手惯性（契约 22 号 §4.1，真源 wallPanMotion.ts）：指数衰减，时间常数 280ms。
+        val inertiaScope = rememberCoroutineScope()
+        var inertiaJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(scale) {
+                .pointerInput(baseScale, surface, reducedMotion) {
                     awaitEachGesture {
+                        // 新手势开始：正在滑行的墙立刻停住，不跟手指抢。
+                        inertiaJob?.cancel()
+                        inertiaJob = null
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // 指针表 + 按下顺序：捏合取「最早按下的两根」，第三根不换锚点（契约 §4.3）。
+                        val pointerOrder = mutableListOf(down.id)
+                        val positions = mutableMapOf(down.id to down.position)
                         var dragging = false
+                        var pinching = false
+                        var pinchActive = false
+                        var prevPinchDist = 0f
                         var travel = 0f
+                        // 速度采样：只保留最后一段位移/时间，松手时换算成 px/s。
+                        var lastSampleTime = down.uptimeMillis
+                        var releaseTimeMs = 0L
+                        var vx = 0f
+                        var vy = 0f
+
+                        fun earliestTwo(): Pair<Offset, Offset>? {
+                            if (pointerOrder.size < 2) return null
+                            val a = positions[pointerOrder[0]] ?: return null
+                            val b = positions[pointerOrder[1]] ?: return null
+                            return a to b
+                        }
+
                         while (true) {
                             val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val delta = change.positionChange()
-                            travel += delta.getDistance()
-                            if (!dragging && travel > viewConfiguration.touchSlop) dragging = true
-                            if (dragging) {
-                                // 手指拖墙，墙跟手走：屏幕 px → 世界 dp（除以 scale × density），中心反向移动。
-                                centerX -= delta.x / (scale * density)
-                                centerY -= delta.y / (scale * density)
-                                change.consume()
+                            // 新按下的手指补进表（含第三根），已存在的更新位置。
+                            event.changes.forEach { c ->
+                                if (c.pressed) {
+                                    if (!positions.containsKey(c.id)) pointerOrder.add(c.id)
+                                    positions[c.id] = c.position
+                                }
                             }
-                            if (!change.pressed) break
+                            val pressedCount = event.changes.count { it.pressed }
+
+                            if (pressedCount >= 2) {
+                                // 第二指按下：中断单指拖，进入捏合；此后即使捏不动也不让单指接手。
+                                if (!pinching) {
+                                    pinching = true
+                                    dragging = false
+                                }
+                                val pair = earliestTwo()
+                                if (pair != null) {
+                                    val dist = (pair.first - pair.second).getDistance()
+                                    if (dist >= WallPanMotion.MIN_PINCH_DISTANCE_PX) {
+                                        if (!pinchActive) {
+                                            pinchActive = true
+                                            prevPinchDist = dist
+                                        } else if (prevPinchDist > 0f) {
+                                            val factor = dist / prevPinchDist
+                                            val newZoom = (zoom * factor).coerceIn(
+                                                WallPanMotion.MIN_ZOOM_FACTOR,
+                                                WallPanMotion.MAX_ZOOM_FACTOR,
+                                            )
+                                            if (newZoom != zoom) {
+                                                val anchor = (pair.first + pair.second) / 2f
+                                                val oldScale = baseScale * zoom
+                                                val newScale = baseScale * newZoom
+                                                // 锚点缩放：手势中心压住的世界点整个手势里跟着手指走。
+                                                val worldX = centerX + (anchor.x - size.width / 2f) / (oldScale * density)
+                                                val worldY = centerY + (anchor.y - size.height / 2f) / (oldScale * density)
+                                                zoom = newZoom
+                                                centerX = worldX - (anchor.x - size.width / 2f) / (newScale * density)
+                                                centerY = worldY - (anchor.y - size.height / 2f) / (newScale * density)
+                                            }
+                                            prevPinchDist = dist
+                                        }
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (pressedCount == 1 && !pinching) {
+                                val change = event.changes.firstOrNull { it.id == down.id && it.pressed }
+                                if (change != null) {
+                                    val delta = change.positionChange()
+                                    travel += delta.getDistance()
+                                    if (!dragging && travel > WallPanMotion.DRAG_THRESHOLD_PX) dragging = true
+                                    if (dragging) {
+                                        // 手指拖墙，墙跟手走：屏幕 px → 世界 dp（除以 scale × density），中心反向移动。
+                                        val liveScale = baseScale * zoom
+                                        centerX -= delta.x / (liveScale * density)
+                                        centerY -= delta.y / (liveScale * density)
+                                        val dtMs = change.uptimeMillis - lastSampleTime
+                                        if (dtMs > 0) {
+                                            vx = delta.x / dtMs * 1000f
+                                            vy = delta.y / dtMs * 1000f
+                                            lastSampleTime = change.uptimeMillis
+                                        }
+                                        change.consume()
+                                    }
+                                }
+                            }
+
+                            // 抬起的指针移出表；抬一根后剩一根继续平移（dragging=true 防误触磁贴，契约 §4.3-5）。
+                            event.changes.forEach { c ->
+                                if (!c.pressed) {
+                                    positions.remove(c.id)
+                                    pointerOrder.remove(c.id)
+                                }
+                            }
+                            if (pinching && pressedCount == 1 && pointerOrder.size == 1) {
+                                dragging = true
+                            }
+                            if (event.changes.none { it.pressed }) {
+                                releaseTimeMs = event.changes.firstOrNull()?.uptimeMillis ?: lastSampleTime
+                                break
+                            }
                         }
-                        if (!dragging) {
+
+                        // 松手滑行：拖过、没在捏、不是「停住了一会儿才松手」、速度够，才起惯性。
+                        if (dragging && !pinching && !reducedMotion) {
+                            // 最后一次移动距松手超过 80ms：手指其实已经停住，不再滑行。
+                            val fresh = releaseTimeMs > 0L &&
+                                releaseTimeMs - lastSampleTime <= WallPanMotion.STALE_RELEASE_MS
+                            val speed = kotlin.math.hypot(vx, vy)
+                            if (fresh && WallPanMotion.canCoast(speed)) {
+                                val total = WallPanMotion.projectedDistance(speed)
+                                val dirX = if (speed > 0f) vx / speed else 0f
+                                val dirY = if (speed > 0f) vy / speed else 0f
+                                val startX = centerX
+                                val startY = centerY
+                                val liveScale = baseScale * zoom
+                                inertiaJob = inertiaScope.launch {
+                                    val begin = withFrameNanos { it }
+                                    while (isActive) {
+                                        val now = withFrameNanos { it }
+                                        val elapsedMs = (now - begin) / 1_000_000f
+                                        val fraction = WallPanMotion.distanceFraction(elapsedMs)
+                                        val distance = total * fraction
+                                        centerX = startX - distance * dirX / (liveScale * density)
+                                        centerY = startY - distance * dirY / (liveScale * density)
+                                        if (total * (1f - fraction) < WallPanMotion.INERTIA_REST_DELTA) break
+                                    }
+                                }
+                            }
+                        }
+
+                        // 非拖非捏才算点击：命中磁贴（点在缝上不算）。
+                        if (!dragging && !pinching) {
                             val x = down.position.x / density
                             val y = down.position.y / density
                             val f = currentFrame.value
-                            // 点在缝上（含缝纸两侧的发丝边）不算点磁贴。
                             val inSeam = f.seamVisible && x >= f.seamLeft && x <= f.seamLeft + f.seamWidth
                             if (!inSeam) {
                                 val tiles = currentPlan.value.left + currentPlan.value.right
-                                tiles.lastOrNull { it.card != null && it.rect.contains(Offset(x, y)) }
-                                    ?.card
-                                    ?.let { currentOnSelect.value(it) }
+                                val hit = tiles.lastOrNull { it.card != null && it.rect.contains(Offset(x, y)) }
+                                val card = hit?.card
+                                // 展开卡右下角的「播放」按钮（手势层盖在墙之上，命中在这里判）。
+                                // 按钮按屏幕尺寸排版（见 TileFace 的 1/s 还原），命中区同样是屏幕 dp。
+                                val pillW = EXPANDED_PILL_WIDTH
+                                val pillH = EXPANDED_PILL_HEIGHT
+                                val pillRight = EXPANDED_PILL_RIGHT
+                                val pillBottom = EXPANDED_PILL_BOTTOM
+                                val onPlayPill = hit != null && hit.isExpanded && card != null &&
+                                    x >= hit.rect.right - pillRight - pillW &&
+                                    x <= hit.rect.right - pillRight &&
+                                    y >= hit.rect.bottom - pillBottom - pillH &&
+                                    y <= hit.rect.bottom - pillBottom
+                                when {
+                                    onPlayPill -> {
+                                        expandedSlotKey = null
+                                        currentOnSelect.value(card!!)
+                                    }
+                                    // 曲目卡：第一下就地展开（块内让位），再点一次播放（契约 18 号 §4.7）。
+                                    card != null && card.isTrack -> {
+                                        if (expandedSlotKey == hit.slot.key) {
+                                            expandedSlotKey = null
+                                            currentOnSelect.value(card)
+                                        } else {
+                                            expandedSlotKey = hit.slot.key
+                                        }
+                                    }
+                                    // 集合卡（歌单 / 专辑 / 文件夹）：直接进层。
+                                    card != null -> {
+                                        expandedSlotKey = null
+                                        currentOnSelect.value(card)
+                                    }
+                                    // 点空白处：收起聚焦卡。
+                                    else -> expandedSlotKey = null
+                                }
                             }
                         }
                     }
@@ -251,7 +568,7 @@ fun BravaisStage(
         // 容器只占缝的矩形：缝外的区域照常命中下面的手势层。
         if (frame.seamVisible) {
             // 缝内容按「未挤窄的开口宽」排版（翻转不重排），多出来的两侧被容器裁掉，随宽度淡出。
-            val layoutWidth = openWidthDp
+            val layoutWidth = targetOpenWidth
             Box(
                 modifier = Modifier
                     .offset(x = frame.seamLeft.dp)
@@ -262,7 +579,10 @@ fun BravaisStage(
                         // 转轴在缝自己的坐标里就是右缘、半高（缝落定时不随拖动变）。
                         transformOrigin = TransformOrigin(1f, 0.5f)
                     }
-                    .shadow(24.dp, RectangleShape)
+                    .shadow(
+                        if (performanceMode) 8.dp else BravaisTexture.SEAM_SHADOW_RADIUS_DP.dp,
+                        RectangleShape,
+                    )
                     .clipToBounds(),
             ) {
                 Box(
@@ -280,7 +600,7 @@ fun BravaisStage(
         // 收起（被拖出屏）：屏幕侧边一枚竖排标签，点它在当前视口重新裂开（seamPlan 的 collapsed）。
         if (frame.collapsed && seamLabel.isNotBlank()) {
             val onLeft = frame.collapsedSideLeft
-            val paper = lerp(colors.background, colors.primary, 0.10f)
+            val paper = lerp(colors.background, colors.primary, BravaisTexture.SEAM_PAPER_TINT)
             val tabShape = if (onLeft) {
                 RoundedCornerShape(topEnd = FoliaRadius.sm, bottomEnd = FoliaRadius.sm)
             } else {
@@ -322,6 +642,8 @@ private data class BravaisTile(
     val kind: BravaisTileKind,
     val seeThrough: Boolean,
     val rect: Rect,
+    /** 聚焦卡（`is-expanded`）：6×6 块内展开，内容换大字号版。 */
+    val isExpanded: Boolean = false,
 )
 
 /** 一块墙的底板（世界 dp）+ 挖洞的窗位。 */
@@ -343,6 +665,12 @@ private data class BravaisPlan(
 /** 视口外多渲染的世界距离（bravaisConstants.BRAVAIS_OVERSCAN）：倾斜后转进来的角也有磁贴。 */
 private const val OVERSCAN_WORLD = 420f
 
+/** 展开卡播放按钮的屏幕尺寸（与 TileFace 里的 44dp 高 / 18dp 内边距一致）。 */
+private const val EXPANDED_PILL_HEIGHT = 44f
+private const val EXPANDED_PILL_WIDTH = 92f
+private const val EXPANDED_PILL_RIGHT = 24f
+private const val EXPANDED_PILL_BOTTOM = 24f
+
 /**
  * 世界场的裁剪：只排视口里的块（外加 overscan），块内 12 个 slot 按模板落位、按锚点分左右。
  * 屏幕矩形 = 世界 × scale + 各自半墙的 transform（左 / 右）。
@@ -356,6 +684,9 @@ private fun buildPlan(
     frame: BravaisFrame,
     widthDp: Float,
     heightDp: Float,
+    reflowSlotKey: String? = null,
+    expandedSlotKey: String? = null,
+    reflowProgress: Float = 0f,
 ): BravaisPlan {
     val scale = frame.scale
     if (scale <= 0f || widthDp <= 0f || heightDp <= 0f) return BravaisPlan(emptyList(), emptyList(), emptyList(), emptyList())
@@ -388,14 +719,43 @@ private fun buildPlan(
             val blockIsLeft = BravaisFrameGeometry.isLeftHalf(column * blockWidth, anchorX)
             val layerX = if (blockIsLeft) frame.leftX else frame.rightX
 
-            slots.forEach { slot ->
+            // 展开卡在这一块里吗？在的话取该块的让位表，按进度把 12 张卡从原位插值到让位位。
+            val expandedIndex = if (reflowSlotKey != null) {
+                slots.indexOfFirst { it.key == reflowSlotKey }
+            } else {
+                -1
+            }
+            val reflow = if (expandedIndex >= 0) {
+                BravaisReflow.reflow(column, row, expandedIndex)
+            } else {
+                null
+            }
+
+            slots.forEachIndexed { slotIndex, slot ->
+                val target = reflow?.getOrNull(slotIndex)
+                val t = if (target != null) reflowProgress.coerceIn(0f, 1f) else 0f
+                // 让位表的单位是格，换算成世界 dp；未展开时 t=0，仍是原 slot。
+                val placed = if (target != null && t > 0f) {
+                    val targetX = column * blockWidth + target.x * BravaisMetrics.PITCH
+                    val targetY = row * blockHeight + target.y * BravaisMetrics.PITCH
+                    val targetW = target.cols * BravaisMetrics.PITCH - BravaisMetrics.GAP
+                    val targetH = target.rows * BravaisMetrics.PITCH - BravaisMetrics.GAP
+                    slot.copy(
+                        x = slot.x + (targetX - slot.x) * t,
+                        y = slot.y + (targetY - slot.y) * t,
+                        width = slot.width + (targetW - slot.width) * t,
+                        height = slot.height + (targetH - slot.height) * t,
+                    )
+                } else {
+                    slot
+                }
                 val rect = Rect(
-                    left = slot.x * scale + layerX,
-                    top = slot.y * scale + frame.layerY,
-                    right = (slot.x + slot.width) * scale + layerX,
-                    bottom = (slot.y + slot.height) * scale + frame.layerY,
+                    left = placed.x * scale + layerX,
+                    top = placed.y * scale + frame.layerY,
+                    right = (placed.x + placed.width) * scale + layerX,
+                    bottom = (placed.y + placed.height) * scale + frame.layerY,
                 )
-                if (rect.right < 0f || rect.left > widthDp || rect.bottom < 0f || rect.top > heightDp) return@forEach
+                if (rect.right < 0f || rect.left > widthDp || rect.bottom < 0f || rect.top > heightDp) return@forEachIndexed
 
                 val index = BravaisWall.itemIndex(slot, items.size, reservedPerBlock, wrapOffset = 0)
                 val card = index?.let(items::getOrNull)
@@ -404,14 +764,28 @@ private fun buildPlan(
                 val seeThrough = BravaisWall.isSeeThrough(look, kind)
                 if (BravaisWall.isPlateHole(kind, seeThrough)) {
                     holes += Rect(
-                        left = slot.x,
-                        top = slot.y,
-                        right = slot.x + slot.width,
-                        bottom = slot.y + slot.height,
+                        left = placed.x,
+                        top = placed.y,
+                        right = placed.x + placed.width,
+                        bottom = placed.y + placed.height,
                     )
                 }
-                val tile = BravaisTile(slot = slot, card = card, kind = kind, seeThrough = seeThrough, rect = rect)
+                val tile = BravaisTile(
+                    slot = placed,
+                    card = card,
+                    kind = kind,
+                    seeThrough = seeThrough,
+                    rect = rect,
+                    isExpanded = slot.key == expandedSlotKey,
+                )
                 if (blockIsLeft) leftTiles += tile else rightTiles += tile
+            }
+
+            // 展开卡画在本半墙最上层（`.is-expanded` 的 z-index 20）。
+            if (expandedIndex >= 0) {
+                val targetList = if (blockIsLeft) leftTiles else rightTiles
+                val at = targetList.indexOfLast { it.isExpanded }
+                if (at >= 0 && at != targetList.lastIndex) targetList.add(targetList.removeAt(at))
             }
 
             if (drawsPlates && look != LibraryWallLook.CLEAR) {
@@ -442,6 +816,12 @@ private fun WallLayer(
     scale: Float,
     coverBackground: Color,
     loadCover: suspend (Long, Int) -> Bitmap?,
+    flipEpoch: Int,
+    reducedMotion: Boolean,
+    currentCardId: String?,
+    performanceMode: Boolean,
+    isDark: Boolean,
+    staggerBase: Int = 0,
 ) {
     val density = LocalDensity.current.density
     val colors = FoliaTheme.colors
@@ -489,12 +869,19 @@ private fun WallLayer(
         // 磁贴：按世界坐标摆放（这一层再 scale，文字保持世界尺寸）。
         Layout(
             content = {
-                tiles.forEach { tile ->
+                tiles.forEachIndexed { index, tile ->
                     key(tile.slot.key) {
                         BravaisTileFace(
                             tile = tile,
                             coverBackground = coverBackground,
                             loadCover = loadCover,
+                            flipEpoch = flipEpoch,
+                            reducedMotion = reducedMotion,
+                            staggerIndex = staggerBase + index,
+                            currentCardId = currentCardId,
+                            isDark = isDark,
+                            expanded = tile.isExpanded,
+                            worldScale = scale,
                         )
                     }
                 }
@@ -529,95 +916,243 @@ private fun BravaisTileFace(
     tile: BravaisTile,
     coverBackground: Color,
     loadCover: suspend (Long, Int) -> Bitmap?,
+    flipEpoch: Int,
+    reducedMotion: Boolean,
+    staggerIndex: Int,
+    currentCardId: String?,
+    isDark: Boolean,
+    expanded: Boolean,
+    worldScale: Float,
 ) {
     val colors = FoliaTheme.colors
-    when (tile.kind) {
-        // 空画框：只有一道主色 7% 的发丝线，内部透明（bravais.css .is-wall 的 inset 1px）。
-        BravaisTileKind.WALL -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .border(0.5.dp, colors.primary.copy(alpha = 0.07f)),
-        )
+    val density = LocalDensity.current.density
 
-        BravaisTileKind.WINDOW -> Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(colors.accent.copy(alpha = 0.10f), Color.Transparent),
-                    ),
-                ),
-        )
+    // 翻牌（契约 18 号 §4.1）：绕 Y 轴转到 90° → 换内容 → 转回，150 + 210ms。
+    // 波次让每张磁贴错开 24ms；降级档不错开、换成 180ms 淡入淡出（§4.4）。
+    val spin = remember { Animatable(0f) }
+    val fade = remember { Animatable(1f) }
+    var shownCard by remember { mutableStateOf(tile.card) }
+    var flipping by remember { mutableStateOf(false) }
 
-        else -> {
-            val card = tile.card ?: return
-            Box(modifier = Modifier.fillMaxSize().background(coverBackground)) {
-                if (!tile.seeThrough) {
-                    FoliaCover(
-                        key = card.coverAlbumId,
-                        load = { if (card.coverAlbumId >= 0) loadCover(card.coverAlbumId, 512) else null },
-                        modifier = Modifier.fillMaxSize(),
-                        contentDescription = card.name,
-                        placeholder = sampleCoverFor(card.id),
-                    )
+    LaunchedEffect(flipEpoch) {
+        if (flipEpoch == 0) return@LaunchedEffect
+        flipping = true
+        if (reducedMotion) {
+            fade.animateTo(0f, tween(BravaisMotion.REDUCED_FADE_MS / 2))
+            shownCard = tile.card
+            fade.animateTo(1f, tween(BravaisMotion.REDUCED_FADE_MS / 2))
+        } else {
+            delay(BravaisMotion.waveDelayMs(staggerIndex, false).toLong())
+            spin.animateTo(90f, tween(BravaisMotion.FLIP_OUT_MS, easing = FlipOutEase))
+            shownCard = tile.card
+            spin.animateTo(0f, tween(BravaisMotion.FLIP_IN_MS, easing = FlipInEase))
+        }
+        flipping = false
+    }
+    // 非翻牌期间内容直接跟随：滚动换卡不翻牌，只换画面。
+    SideEffect { if (!flipping) shownCard = tile.card }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (reducedMotion) {
+                    alpha = fade.value
+                } else {
+                    rotationY = spin.value
+                    // 透视别太狠：距离越大越接近正交投影（默认 8×density 会明显梯形）。
+                    cameraDistance = 16f * density
                 }
-                // 底部压暗（wall.css .lattice-poster-shade 的 5% / 24% / 92%）。
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.34f to Color.Black.copy(alpha = 0.05f),
-                                0.56f to Color.Black.copy(alpha = 0.24f),
-                                1f to Color.Black.copy(alpha = 0.92f),
-                            ),
+            },
+    ) {
+        when (tile.kind) {
+            // 空画框：只有一道主色 7% 的发丝线，内部透明（bravais.css .is-wall 的 inset 1px）。
+            BravaisTileKind.WALL -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(0.5.dp, colors.primary.copy(alpha = 0.07f)),
+            )
+
+            BravaisTileKind.WINDOW -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(colors.accent.copy(alpha = 0.10f), Color.Transparent),
                         ),
-                )
+                    ),
+            )
 
-                // 左上角类型标签（.lattice-poster-badge）。
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 14.dp, top = 14.dp)
-                        .background(Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
-                ) {
-                    Text(
-                        text = card.tag,
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = (0.12f * 11f).sp,
-                    )
-                }
+            else -> {
+                val card = shownCard
+                if (card != null) {
+                    Box(modifier = Modifier.fillMaxSize().background(coverBackground)) {
+                        if (!tile.seeThrough) {
+                            FoliaCover(
+                                key = card.coverAlbumId,
+                                load = { if (card.coverAlbumId >= 0) loadCover(card.coverAlbumId, 512) else null },
+                                modifier = Modifier.fillMaxSize(),
+                                contentDescription = card.name,
+                                placeholder = sampleCoverFor(card.id),
+                            )
+                        }
+                        // 底部压暗（wall.css .lattice-poster-shade 的 5% / 24% / 92%）；
+                        // 展开卡加强到 86%→62%→26%→0 两段（契约 18 号 §4.7）。
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    if (expanded) {
+                                        Brush.verticalGradient(
+                                            0.30f to Color.Black.copy(alpha = 0.02f),
+                                            0.55f to Color.Black.copy(alpha = 0.26f),
+                                            0.78f to Color.Black.copy(alpha = 0.62f),
+                                            1f to Color.Black.copy(alpha = 0.86f),
+                                        )
+                                    } else {
+                                        Brush.verticalGradient(
+                                            0.34f to Color.Black.copy(alpha = 0.05f),
+                                            0.56f to Color.Black.copy(alpha = 0.24f),
+                                            1f to Color.Black.copy(alpha = 0.92f),
+                                        )
+                                    },
+                                ),
+                        )
 
-                // 左下角标题与副标题（.lattice-poster-copy）。
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 17.dp, end = 17.dp, bottom = 17.dp),
-                ) {
-                    Text(
-                        text = card.name,
-                        color = Color.White,
-                        fontSize = 22.sp,
-                        lineHeight = (22f * 0.96f).sp,
-                        letterSpacing = (-0.045f * 22f).sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = card.subtitle,
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                        // 熄灯（`.is-lights-out`）：非当前卡压到 opacity .82，当前卡豁免。
+                        if (currentCardId != null && card.id != currentCardId) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        (if (isDark) Color.Black else Color.White)
+                                            .copy(alpha = 1f - BravaisTexture.LIGHTS_OUT_OPACITY),
+                                    ),
+                            )
+                        }
+
+                        // 左上角类型标签（.lattice-poster-badge）。
+                        // 类型标签（`.lattice-poster-badge`）：展开卡按屏幕尺寸给（与标题同一套还原）。
+                        val badgeScale = if (expanded) (if (worldScale > 0f) worldScale else 1f) else 1f
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(start = (14f / badgeScale).dp, top = (14f / badgeScale).dp)
+                                .background(Color.Black.copy(alpha = 0.62f))
+                                .padding(
+                                    horizontal = (8f / badgeScale).dp,
+                                    vertical = (5f / badgeScale).dp,
+                                ),
+                        ) {
+                            Text(
+                                text = card.tag,
+                                color = Color.White,
+                                fontSize = (11f / badgeScale).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (0.12f * 11f / badgeScale).sp,
+                            )
+                        }
+
+                        // 左下角标题与副标题（.lattice-poster-copy）。
+                        // 展开卡的字号 / 内边距按**屏幕**尺寸给（契约 18 号 §4.7），再除以墙的缩放
+                        // 还原成世界单位——否则会被整层 scale 一起缩小。
+                        val s = if (worldScale > 0f) worldScale else 1f
+                        val pad = if (expanded) (26f / s).dp else 17.dp
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = pad, end = pad, bottom = pad)
+                                .fillMaxWidth(if (expanded) 0.72f else 1f),
+                        ) {
+                            Text(
+                                text = card.name,
+                                color = Color.White,
+                                fontSize = if (expanded) (48f / s).sp else 22.sp,
+                                lineHeight = (if (expanded) (48f / s) * 0.96f else 22f * 0.96f).sp,
+                                letterSpacing = (-0.045f * (if (expanded) 48f / s else 22f)).sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = if (expanded) 2 else 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(if (expanded) 8.dp else 5.dp))
+                            Text(
+                                text = card.subtitle,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = if (expanded) (17f / s).sp else 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        // 展开卡的播放按钮（44dp 高、圆角 12、白 16% 底，契约 18 号 §5.2）。
+                        if (expanded) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = (24f / s).dp, bottom = (24f / s).dp)
+                                    .height((44f / s).dp)
+                                    .clip(RoundedCornerShape((12f / s).dp))
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .border(
+                                        width = (1f / s).dp,
+                                        color = Color.White.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape((12f / s).dp),
+                                    )
+                                    .padding(horizontal = (18f / s).dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size((18f / s).dp),
+                                    )
+                                    Spacer(Modifier.width((6f / s).dp))
+                                    Text(
+                                        text = "播放",
+                                        color = Color.White,
+                                        fontSize = (14f / s).sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+
+                        // 正在播放（wall.css `.is-current`）：2dp 强调色描边 + 内发光（inset 15px -7px 46%）。
+                        // 画在最上层，压过熄灯层：非当前卡被压暗，当前卡反而勾一圈亮边。
+                        if (card.id == currentCardId) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .border(2.dp, colors.accent)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            0f to colors.accent.copy(alpha = 0.46f),
+                                            0.14f to Color.Transparent,
+                                            0.86f to Color.Transparent,
+                                            1f to colors.accent.copy(alpha = 0.28f),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+/** 翻牌缓动：转出走 ease-in（越转越快），转回走 ease-out（落定变慢）。 */
+private val FlipOutEase = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+private val FlipInEase = CubicBezierEasing(0f, 0f, 0.2f, 1f)
+
+/** 翻牌触发键：换页签 / suite / 透光档 / 窗数（契约 18 号 §4.1 的触发时机）。 */
+private data class FlipKey(
+    val surface: BravaisSurface,
+    val look: LibraryWallLook,
+    val windows: Int,
+)
+
+

@@ -47,6 +47,15 @@ sealed interface ToneEdit {
     /** TPDF 抖动开关。 */
     data class SetDitherEnabled(val enabled: Boolean) : ToneEdit
 
+    /**
+     * 混音台里对「链上某一节」的旁路/接入。
+     *
+     * 它之所以是一条独立意图而不是"直接改参数"：一是语义更强的操作（旁路=归中性、
+     * 接入=写保守默认值）只应在 [AudioChain] 里定义一次；二是这样混音台不需要知道
+     * 每一节对应哪个字段，新增一节 DSP 不用改界面。
+     */
+    data class SetStageEnabled(val stage: ChainStage, val enabled: Boolean) : ToneEdit
+
     /** 套用一份出厂预设；预设也是配方，复用同一条下发/落盘路径。 */
     data class ApplyPreset(val preset: TonePreset) : ToneEdit
 

@@ -21,6 +21,14 @@ data class FoliaTheme(
     val accent: Long,          // 强调色（对应原版 accentColor）
     val secondary: Long,       // 次文字（对应原版 secondaryColor）
     val outline: Long,         // 描边 / 分割线
+
+    // ---- 契约 17 号 §4.1：主题扩展字段（给歌词/动效/词色用，全部带默认值，旧构造不受影响）----
+    val fontStyle: FontStyle = FontStyle.SANS,
+    val fontFamily: String? = null,
+    val fontWeight: Int? = null,
+    val animationIntensity: AnimationIntensity = AnimationIntensity.NORMAL,
+    val wordColors: List<WordColor> = emptyList(),
+    val lyricsIcons: List<String> = emptyList(),
 ) {
     companion object {
         /** 午夜墨染：对齐 baseThemes.ts DEFAULT_THEME（zinc-950 底 / zinc-100 字 / zinc-500 次字）。 */
@@ -68,3 +76,12 @@ enum class ThemeMode {
         fun fromId(id: String): ThemeMode = entries.firstOrNull { it.name == id } ?: SYSTEM
     }
 }
+
+/** 字体族（契约 17 号 §4.1，对齐 sonnet `FontStyle`）。 */
+enum class FontStyle { SANS, SERIF, MONO }
+
+/** 动画强度（对齐 sonnet `animationIntensity`：calm|normal|chaotic）。 */
+enum class AnimationIntensity { CALM, NORMAL, CHAOTIC }
+
+/** 词色：AI 主题给特定词指定颜色（对齐 sonnet `{ word, color }`）。 */
+data class WordColor(val word: String, val color: Long)

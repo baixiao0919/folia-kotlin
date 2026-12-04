@@ -19,18 +19,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.folia.player.state.home.HomeCard
+import dev.folia.player.ui.feature.morph.LocalMorphFlight
+import dev.folia.player.ui.theme.LocalReducedMorph
 import dev.folia.player.ui.theme.FoliaBreakpoint
 import dev.folia.player.ui.theme.FoliaCardRail
 import dev.folia.player.ui.theme.FoliaTheme
@@ -63,6 +69,8 @@ fun GridSlider(
     loadCover: suspend (Long, Int) -> Bitmap?,
     emptyMessage: String,
     modifier: Modifier = Modifier,
+    /** 正在播放的专辑 id：对应卡片勾强调色描边（契约 21 号 §4.3）。 */
+    nowPlayingAlbumId: Long? = null,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // coverSize 分档（Grid3DSlider.tsx:301-316）：窄视口 192 / 平板 218 / 平板横屏 312。
@@ -82,6 +90,10 @@ fun GridSlider(
 
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
+        // 移形换影的起飞点：每张卡此刻在根坐标里的矩形（契约 18 号 §4.5 D9）。
+        val morph = LocalMorphFlight.current
+        val reducedMorph = LocalReducedMorph.current
+        val cardBounds = remember { mutableStateMapOf<String, Rect>() }
 
         // 滚动停止后：最近视口中心的卡成为焦点（PC handleScroll 的 closestIndex）。
         LaunchedEffect(listState, cards.size) {
@@ -148,6 +160,9 @@ fun GridSlider(
                     Box(
                         Modifier
                             .zIndex(itemZ.value)
+                            .onGloballyPositioned { coords ->
+                                cardBounds[card.id] = coords.boundsInRoot()
+                            }
                             .graphicsLayer {
                                 val info = listState.layoutInfo
                                 val item = info.visibleItemsInfo.firstOrNull { it.index == index }
@@ -168,6 +183,9 @@ fun GridSlider(
                                 indication = null,
                             ) {
                                 if (isFocused) {
+                                    if (!reducedMorph) {
+                                        cardBounds[card.id]?.let { morph?.launch(card.coverAlbumId, it) }
+                                    }
                                     onSelect(card, index)
                                 } else {
                                     scope.launch {
@@ -176,7 +194,14 @@ fun GridSlider(
                                 }
                             },
                     ) {
-                        GridCard(card = card, coverSize = coverSize, loadCover = loadCover)
+                        GridCard(
+                            card = card,
+                            coverSize = coverSize,
+                            loadCover = loadCover,
+                            isCurrent = nowPlayingAlbumId != null &&
+                                card.coverAlbumId >= 0 &&
+                                card.coverAlbumId == nowPlayingAlbumId,
+                        )
                     }
                 }
             }

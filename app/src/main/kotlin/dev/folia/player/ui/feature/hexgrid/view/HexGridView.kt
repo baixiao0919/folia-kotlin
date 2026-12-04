@@ -29,6 +29,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import dev.folia.domain.model.GridMorph
 import dev.folia.player.ui.feature.hexgrid.geometry.DragBounds
 import dev.folia.player.ui.feature.hexgrid.geometry.GridCardBox
 import dev.folia.player.ui.feature.hexgrid.geometry.HexFrameOptions
@@ -37,6 +38,7 @@ import dev.folia.player.ui.feature.hexgrid.geometry.buildHexCoordKeyIndex
 import dev.folia.player.ui.feature.hexgrid.geometry.computeDragBounds
 import dev.folia.player.ui.feature.hexgrid.geometry.deriveHexWallLayout
 import dev.folia.player.ui.feature.hexgrid.geometry.resolveGridViewCardBox
+import dev.folia.player.ui.feature.hexgrid.geometry.squareGridCardBox
 import dev.folia.player.ui.feature.hexgrid.geometry.resolveHexGridCoords
 import dev.folia.player.ui.feature.hexgrid.geometry.resolveVisibleHexIndexes
 import dev.folia.player.ui.feature.hexgrid.geometry.screenToCube
@@ -83,6 +85,13 @@ fun HexGridView(
     emptyMessage: String,
     modifier: Modifier = Modifier,
     layoutMode: PolaroidLayout = PolaroidLayout.FULL_BLEED,
+    /** 正在播放的条目 id（契约 21 号 §4.3）：对应卡勾强调色描边。 */
+    currentId: String? = null,
+    /** 卡片最小缩放 / 最小透明度（设置项 `grid_view_min_card_scale/opacity`）。 */
+    minCardScale: Float = FoliaHexGrid.minScaleDefault,
+    minCardOpacity: Float = FoliaHexGrid.minOpacityDefault,
+    /** 方形卡片（设置项 `grid_view_square_card`）。 */
+    squareCards: Boolean = false,
 ) {
     if (items.isEmpty()) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -105,7 +114,9 @@ fun HexGridView(
         val jobs = remember { HexGestureJobs() }
 
         // ---- §3.1 断点：视口宽 dp（08 号规范 1 CSS px = 1 dp），几何全部转 px ----
-        val box: GridCardBox = remember(maxWidth.value) { resolveGridViewCardBox(maxWidth.value) }
+        val box: GridCardBox = remember(maxWidth.value, squareCards) {
+            resolveGridViewCardBox(maxWidth.value).let { if (squareCards) squareGridCardBox(it) else it }
+        }
         val boxPx = remember(box, densityScale) {
             GridCardBox(
                 cardWidth = box.cardWidth * densityScale,
@@ -147,8 +158,8 @@ fun HexGridView(
                 cardHalfHeight = boxPx.cardHeight / 2f,
                 visibilityBuffer = FoliaHexGrid.cardVisibilityBufferPx * densityScale,
                 centerScale = FoliaHexGrid.centerScale,
-                minScale = FoliaHexGrid.minScaleDefault,
-                minOpacity = FoliaHexGrid.minOpacityDefault,
+                minScale = minCardScale,
+                minOpacity = minCardOpacity,
                 lodStart = boxPx.lodStart,
                 lodEnd = boxPx.lodEnd,
                 playRevealRadius = FoliaHexGrid.playRevealRadiusPx * densityScale,
@@ -211,6 +222,17 @@ fun HexGridView(
                 if (!camera.restored) centerOnIndex(jobs, scope, camera, bounds, coords, 0, animated = false)
             }
         }
+
+        // ---- 级联入场（契约 18 号 §4.5 / 21 号 §3.3）----
+        // 推进距离取 min(视口推导值, 卡高 × 0.55)：整墙大推进在手机上会像「翻页」而不是「浮入」。
+        val cascadeTravelPx = remember(layout, containerWidthPx, containerHeightPx) {
+            minOf(
+                GridMorph.entranceTravel(containerWidthPx, containerHeightPx),
+                layout.box.cardHeight * 0.55f,
+            )
+        }
+        // 同一集合会话只播一轮；滚动新进视野的卡靠这个集合去重，不重播。
+        val revealedIds = remember(items.firstOrNull()?.id) { mutableSetOf<String>() }
 
         val canvasModifier = Modifier
             .fillMaxSize()
@@ -309,6 +331,9 @@ fun HexGridView(
                         layoutMode = layoutMode,
                         onCenter = { centerOnIndex(jobs, scope, camera, bounds, coords, index, animated = true) },
                         onSelect = { onSelect(index) },
+                        cascadeTravelPx = cascadeTravelPx,
+                        revealedIds = revealedIds,
+                        isCurrent = items[index].id == currentId,
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package dev.folia.domain.tone
 
+import dev.folia.domain.model.AudioChain
 import dev.folia.domain.model.FilterType
 import dev.folia.domain.model.PeqBand
 import dev.folia.domain.model.Prescription
@@ -73,6 +74,11 @@ object ToneReducer {
         is ToneEdit.SetDitherEnabled -> tuning(current, current.copy(ditherEnabled = edit.enabled))
 
         is ToneEdit.ApplyPreset -> applyPreset(edit.preset)
+
+        is ToneEdit.SetStageEnabled -> tuning(
+            current,
+            AudioChain.setEnabled(current, edit.stage, edit.enabled),
+        )
 
         is ToneEdit.SetBandEnabled -> tuning(
             current,

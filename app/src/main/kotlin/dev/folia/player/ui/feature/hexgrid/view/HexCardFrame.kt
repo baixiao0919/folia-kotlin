@@ -1,8 +1,12 @@
 package dev.folia.player.ui.feature.hexgrid.view
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -12,12 +16,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.zIndex
+import dev.folia.domain.model.GridMorph
 import dev.folia.player.ui.feature.hexgrid.geometry.HexFrameOptions
 import dev.folia.player.ui.feature.hexgrid.geometry.HexGridCoord
 import dev.folia.player.ui.feature.hexgrid.geometry.HexWallLayout
 import dev.folia.player.ui.feature.hexgrid.geometry.computeHexCardFrame
 import dev.folia.player.ui.feature.hexgrid.state.HexCoverCache
 import dev.folia.player.ui.feature.hexgrid.state.HexGridCameraState
+import dev.folia.player.ui.theme.LocalReducedMorph
+import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -43,9 +51,40 @@ internal fun HexCardFrame(
     onCenter: () -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 级联入场的推进距离（px），由外层按容器尺寸算好（契约 18 号 §4.5）。 */
+    cascadeTravelPx: Float = 0f,
+    /** 已播过入场的 id 集合：滚动回视野的卡不再重播。null = 不做级联。 */
+    revealedIds: MutableSet<String>? = null,
+    /** 是否是正在播放的那一条。 */
+    isCurrent: Boolean = false,
 ) {
     val cardWidth: Dp = with(LocalDensity.current) { layout.box.cardWidth.toDp() }
     val cardHeight: Dp = with(LocalDensity.current) { layout.box.cardHeight.toDp() }
+
+    // 级联入场（契约 18 号 §4.5 / 21 号 §3.3）：短推进 + 轻微缩放 + 紧错峰，**不倾斜**。
+    // 环距越远起步越晚；种子来自卡 id，跨重组稳定。滚动新进视野只播一次。
+    val reducedMorph = LocalReducedMorph.current
+    val ringDistance = maxOf(abs(coord.cube.x), abs(coord.cube.y), abs(coord.cube.z))
+    val cascadeEased = (ringDistance / 5f).coerceIn(0f, 1f)
+    val reveal = remember {
+        Animatable(if (reducedMorph || revealedIds == null || item.id in revealedIds) 1f else 0f)
+    }
+    val cascadeEasing = remember { CubicBezierEasing(0.2f, 0f, 0.2f, 1f) }
+    LaunchedEffect(revealedIds, item.id, reducedMorph) {
+        val ids = revealedIds
+        if (reducedMorph || ids == null || item.id in ids) {
+            ids?.add(item.id)
+            reveal.snapTo(1f)
+            return@LaunchedEffect
+        }
+        ids.add(item.id)
+        val delayMs = (GridMorph.cascadeDelayS(cascadeEased, GridMorph.seedFor(item.id)) * 1000f).toLong()
+        delay(delayMs)
+        reveal.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = GridMorph.CASCADE_MS, easing = cascadeEasing),
+        )
+    }
 
     // 每卡帧（derivedStateOf：读相机位移，结构相等去重）。
     val frameState = remember(coord, frameOptions, camera) {
@@ -74,9 +113,15 @@ internal fun HexCardFrame(
             .zIndex(zIndexState.value.toFloat())
             .graphicsLayer {
                 val frame = frameState.value
-                scaleX = frame.scale
-                scaleY = frame.scale
-                alpha = frame.opacity
+                val progress = reveal.value
+                // 级联：自下而上浮入 travel × (1 − p)，缩放从 CASCADE_MIN_SCALE 长到 1。
+                val cascadeScale = GridMorph.CASCADE_MIN_SCALE +
+                    (1f - GridMorph.CASCADE_MIN_SCALE) * progress
+                translationY = (1f - progress) * cascadeTravelPx * GridMorph.CASCADE_FROM_BELOW
+                scaleX = frame.scale * cascadeScale
+                scaleY = frame.scale * cascadeScale
+                // 前 20% 快速淡入，避免半透明卡在错峰期间互相透出。
+                alpha = frame.opacity * (progress / 0.2f).coerceIn(0f, 1f)
                 // §9.2 transformOrigin: center center；perspective 1200px 仅 morph 转场用，一期不实现。
                 transformOrigin = TransformOrigin.Center
             },
@@ -88,6 +133,7 @@ internal fun HexCardFrame(
             cardHeight = cardHeight,
             cache = cache,
             isFocused = isFocused,
+            isCurrent = isCurrent,
             onCenter = onCenter,
             onSelect = onSelect,
         )

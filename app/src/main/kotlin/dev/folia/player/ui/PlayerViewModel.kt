@@ -15,6 +15,8 @@ import dev.folia.domain.repository.PlayerController
 import dev.folia.domain.repository.PlaylistRepository
 import dev.folia.domain.repository.QueueController
 import dev.folia.domain.repository.RestoreState
+import dev.folia.domain.repository.SettingsRepository
+import dev.folia.domain.repository.ScratchpadRepository
 import dev.folia.player.integration.CoverLoader
 import dev.folia.player.integration.LibraryCatalog
 import kotlinx.coroutines.FlowPreview
@@ -50,6 +52,8 @@ class PlayerViewModel @Inject constructor(
     private val playlistRepository: PlaylistRepository,
     private val restore: PlaybackRestoreStore,
     private val coverLoader: CoverLoader,
+    private val scratchpad: ScratchpadRepository,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
 
     val snapshot: StateFlow<PlaybackSnapshot> = player.snapshot
@@ -72,9 +76,41 @@ class PlayerViewModel @Inject constructor(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet(),
     )
 
+    /** 全部便签（曲目 id → 文本）：列表页打「有便签」标记、播放页判断有没有内容。 */
+    val scratchpadNotes: StateFlow<Map<String, String>> = scratchpad.notes.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap(),
+    )
+
     val playlists: StateFlow<List<Playlist>> = playlistRepository.playlists.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(),
     )
+
+    /** 设置快照：本 VM 只读三处开关（自动跳过 / 启动自动播 / 扫描），不需要 UI 层参与。 */
+    private val settingsValues = settings.values.stateIn(
+        viewModelScope, SharingStarted.Eagerly, emptyMap(),
+    )
+
+    /** 连续自动跳过不可播放曲目的次数；播成功一首就清零，防止整库坏文件时无限跳。 */
+    private var consecutiveAutoSkips = 0
+
+    init {
+        // `auto_skip_unplayable`：引擎报错时自动跳下一首（只读状态、不改播放核心）。
+        viewModelScope.launch {
+            player.snapshot.collect { state ->
+                when (state.status) {
+                    PlaybackStatus.ERROR -> {
+                        val enabled = settingsValues.value["auto_skip_unplayable"] == "true"
+                        if (enabled && consecutiveAutoSkips < MAX_AUTO_SKIPS) {
+                            consecutiveAutoSkips++
+                            player.next()
+                        }
+                    }
+                    PlaybackStatus.PLAYING -> consecutiveAutoSkips = 0
+                    else -> Unit
+                }
+            }
+        }
+    }
 
     init {
         // 进程重启后回到上次位置：监听状态与队列，节流落盘（G8）。
@@ -158,6 +194,12 @@ class PlayerViewModel @Inject constructor(
 
     fun toggleFavorite(trackId: String) = viewModelScope.launch { favorites.toggleFavorite(trackId) }
 
+    // ---- 便签（scratchpad）----
+
+    fun noteFlow(trackId: String) = scratchpad.note(trackId)
+
+    fun saveNote(trackId: String, text: String) = viewModelScope.launch { scratchpad.save(trackId, text) }
+
     fun savePlaylist(playlist: Playlist) = viewModelScope.launch { playlistRepository.save(playlist) }
 
     fun deletePlaylist(id: String) = viewModelScope.launch { playlistRepository.delete(id) }
@@ -189,8 +231,9 @@ class PlayerViewModel @Inject constructor(
             restore.clear()
             return
         }
-        // 恢复不自动出声（G8 重载 autoPlay=false），除非后续补「启动自动播放」设置项。
-        player.setQueue(restored, state.index.coerceIn(0, restored.size - 1), autoPlay = false)
+        // `auto_play_on_launch`（契约 23 号通用组）：断点续播后是否直接出声。
+        val autoPlay = settingsValues.value["auto_play_on_launch"] == "true"
+        player.setQueue(restored, state.index.coerceIn(0, restored.size - 1), autoPlay = autoPlay)
         player.setRepeatMode(state.repeatMode)
         if (state.positionMs > 0) player.seekTo(state.positionMs)
         // 不在这里 clear：恢复后的位置由 init 的节流收集持续落盘，作为下次启动的起点。
@@ -205,5 +248,8 @@ class PlayerViewModel @Inject constructor(
 
     private companion object {
         const val RESTORE_PERSIST_DEBOUNCE_MS = 2000L
+
+        /** 一次连续失败最多自动跳这么多次（4 首连坏基本可以判定是目录/解码问题，停下来更诚实）。 */
+        const val MAX_AUTO_SKIPS = 3
     }
 }

@@ -5,5 +5,8 @@
         <item name="android:windowBackground">#FF0B0D12</item>
         <item name="android:navigationBarColor">#FF0B0D12</item>
         <item name="android:statusBarColor">#FF0B0D12</item>
+        <!-- 契约 22 号 §5.1：刘海/挖孔区允许背景铺进去（shortEdges），控件才让位 -->
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
     </style>
 </resources>

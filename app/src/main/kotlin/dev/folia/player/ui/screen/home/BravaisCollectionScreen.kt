@@ -2,6 +2,8 @@ package dev.folia.player.ui.screen.home
 
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,17 +11,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.folia.domain.model.BravaisMotion
 import dev.folia.domain.model.BravaisSeamLevel
 import dev.folia.domain.model.BravaisSeamSpec
 import dev.folia.domain.model.BravaisSurface
@@ -54,6 +61,13 @@ fun BravaisCollectionScreen(
     onBack: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
     onOpenPlayer: () -> Unit,
+    /** 正在播放的曲目 id：对应磁贴勾描边（契约 18 号 §5.1 `.is-current`）。 */
+    currentTrackId: String? = null,
+    /** 「降低拼贴动态」 / 「禁用首页动态背景」：与首页墙面同一套开关。 */
+    reducedMotion: Boolean = dev.folia.player.ui.theme.LocalReducedMotion.current,
+    dynamicBackground: Boolean = true,
+    /** 「降低转场覆盖动画」：进出层不再淡入淡出，直接切换。 */
+    reduceTransitionOverlay: Boolean = dev.folia.player.ui.theme.LocalReducedTransitionOverlay.current,
     wallLookViewModel: LibraryWallLookViewModel = hiltViewModel(),
 ) {
     val wallLook by wallLookViewModel.state.collectAsStateWithLifecycle()
@@ -65,7 +79,26 @@ fun BravaisCollectionScreen(
 
     var levelOverride by rememberSaveable { mutableStateOf(-1) }
 
-    BackHandler(onBack = onBack)
+    // 进/出层交接（契约 18 号 §4.6 D6）：Lattice 不在本期，先按允许的降级做整层淡入淡出。
+    val scope = rememberCoroutineScope()
+    val fade = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (reduceTransitionOverlay) fade.snapTo(1f)
+        else fade.animateTo(1f, tween(BravaisMotion.HANDOFF_IN_MS))
+    }
+    val dismiss: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch {
+                if (reduceTransitionOverlay) fade.snapTo(0f)
+                else fade.animateTo(0f, tween(BravaisMotion.HANDOFF_OUT_MS))
+                onBack()
+            }
+        }
+    }
+
+    BackHandler(onBack = dismiss)
 
     Box(
         modifier = Modifier
@@ -76,7 +109,7 @@ fun BravaisCollectionScreen(
             FoliaEmptyState(
                 message = "这个歌单还没有曲目",
                 actionLabel = null,
-                onAction = onBack,
+                onAction = dismiss,
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -96,8 +129,13 @@ fun BravaisCollectionScreen(
                     },
                     surface = BravaisSurface.COLLECTION,
                     seamLevel = level,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = fade.value },
                     seamLabel = card.name,
+                    currentCardId = currentTrackId,
+                    reducedMotion = reducedMotion,
+                    dynamicBackground = dynamicBackground,
                     seam = {
                         BravaisSeam(
                             model = BravaisSeamModel(
@@ -106,7 +144,7 @@ fun BravaisCollectionScreen(
                                 meta = "${resolved.size} 首 · ${formatTime(totalMs)}",
                             ),
                             actions = BravaisSeamActions(
-                                onBack = onBack,
+                                onBack = dismiss,
                                 onToggleLevel = {
                                     levelOverride = when (level) {
                                         BravaisSeamLevel.FULL -> BravaisSeamLevel.SPINE.ordinal
@@ -120,6 +158,8 @@ fun BravaisCollectionScreen(
                             bottomInset = if (level == BravaisSeamLevel.SPINE) 84.dp else 96.dp,
                             seeThrough = wallLook.look != LibraryWallLook.SOLID,
                             seamClear = wallLook.seamClear,
+                            // 换档 = 换一屏内容；进层时的首次排版不翻（key 只在首次组合时登记）。
+                            contentKey = "${card.id}/${level.name}",
                         )
                     },
                 )
@@ -138,11 +178,12 @@ fun BravaisCollectionScreen(
 
 /** 曲目 → 磁贴：角标是时长，标题是曲名，副标题是歌手。 */
 private fun Track.toBravaisUi(index: Int): BravaisCardUi = BravaisCardUi(
-    // 同一张专辑里可能有同名曲：下标进 id，磁贴的 key 才唯一。
-    id = "$id#$index",
+    // id 保持曲目 id：墙上「正在播放」按它对齐；集合内曲目 id 唯一。
+    id = id,
     name = title,
     subtitle = displaySubtitle,
     tag = formatTime(durationMs),
     coverAlbumId = albumId,
     trackCount = 1,
+    isTrack = true,
 )

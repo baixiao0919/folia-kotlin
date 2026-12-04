@@ -1,5 +1,8 @@
 package dev.folia.player.ui.feature.bravais
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -30,11 +34,20 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -43,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.folia.domain.model.BravaisMotion
 import dev.folia.domain.model.BravaisSeamSpec
 import dev.folia.domain.model.BravaisSeamVariant
 import dev.folia.player.ui.kit.FoliaIconButton
@@ -50,6 +64,8 @@ import dev.folia.player.ui.kit.foliaClickable
 import dev.folia.player.ui.theme.FoliaRadius
 import dev.folia.player.ui.theme.FoliaSpacing
 import dev.folia.player.ui.theme.FoliaTheme
+import dev.folia.player.ui.theme.LocalReducedMotion
+import dev.folia.player.ui.theme.LocalReducedTransitionOverlay
 
 /**
  * 缝里的一枚竖排页签（来自 homeModel 的数据投影，不在 UI 里自造）。
@@ -106,6 +122,10 @@ class BravaisSeamActions(
  * - 实色档：`color-mix(bg 90%, text 10%)`，不透明；
  * - 透光档：同一份纸色的 80% 半透明；
  * - 始终透明缝：bg 64% 半透明纱，透出下面的播放页画面。
+ *
+ * 换内容（换页签 / 换层 / 换档）时整块内容绕 Y 轴翻一次：转出 160ms → 换 → 转回 240ms
+ * （契约 18 号 §4.2 的 `SEAM_FLIP_OUT/IN`）；调用方只要给出 [contentKey]，内容变了才会翻，
+ * 曲库数据刷新（内容对象变了但 key 没变）不会翻。
  */
 @Composable
 fun BravaisSeam(
@@ -117,9 +137,35 @@ fun BravaisSeam(
     bottomInset: Dp = 0.dp,
     seeThrough: Boolean = false,
     seamClear: Boolean = false,
+    /** 内容身份键：只在「换内容」时变化（页签 / 层 / 档），数据刷新不要动它。null = 永不翻转。 */
+    contentKey: Any? = null,
 ) {
     if (model.variant == BravaisSeamVariant.NONE) return
     val colors = FoliaTheme.colors
+    // 缝内容翻转属于「转场覆盖」：单独一项设置也能停它，不必把控件微动效一起关掉。
+    val reducedMotion = LocalReducedMotion.current || LocalReducedTransitionOverlay.current
+    val density = LocalDensity.current.density
+
+    // 翻转期间先画旧内容（shownModel），到 90° 才换 —— 与磁贴翻牌同一个做法。
+    var shownModel by remember { mutableStateOf(model) }
+    var shownKey by remember { mutableStateOf(contentKey) }
+    var spinning by remember { mutableStateOf(false) }
+    val spin = remember { Animatable(0f) }
+
+    LaunchedEffect(contentKey) {
+        if (contentKey == null || contentKey == shownKey) return@LaunchedEffect
+        shownKey = contentKey
+        if (reducedMotion) return@LaunchedEffect
+        // 捕获本次新内容：转出到 90° 才换，转到侧面时替换，正面看到的一定是新的一屏。
+        val next = model
+        spinning = true
+        spin.animateTo(90f, tween(BravaisMotion.SEAM_FLIP_OUT_MS, easing = SeamFlipOutEase))
+        shownModel = next
+        spin.animateTo(0f, tween(BravaisMotion.SEAM_FLIP_IN_MS, easing = SeamFlipInEase))
+        spinning = false
+    }
+    // 不翻转时内容直接跟随（标题 / 元数据 / 选中态的小改动不需要翻）。
+    SideEffect { if (!spinning) shownModel = model }
     // 缝纸：始终透明缝 > 透光档 > 实色档（与 sonnet 三档材质一致）。
     val paper = when {
         seamClear -> colors.background.copy(alpha = 0.64f)
@@ -142,30 +188,42 @@ fun BravaisSeam(
                 .background(colors.primary.copy(alpha = 0.10f)),
         )
 
-        when (model.variant) {
-            BravaisSeamVariant.HOME, BravaisSeamVariant.HOME_SPINE -> HomeSeam(
-                model = model,
-                actions = actions,
-                compact = compact,
-                topInset = topInset,
-                bottomInset = bottomInset,
-            )
+        // 内容层：整块绕 Y 轴翻转（契约 18 号 §4.2 的 D4）。纸色与右缘发丝线不跟着转，
+        // 翻转的是「开口里写着的那一屏字」。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    rotationY = spin.value
+                    cameraDistance = 16f * density
+                    transformOrigin = TransformOrigin.Center
+                },
+        ) {
+            when (shownModel.variant) {
+                BravaisSeamVariant.HOME, BravaisSeamVariant.HOME_SPINE -> HomeSeam(
+                    model = shownModel,
+                    actions = actions,
+                    compact = compact,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                )
 
-            BravaisSeamVariant.SPINE -> SpineSeam(
-                model = model,
-                actions = actions,
-                topInset = topInset,
-                bottomInset = bottomInset,
-            )
+                BravaisSeamVariant.SPINE -> SpineSeam(
+                    model = shownModel,
+                    actions = actions,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                )
 
-            BravaisSeamVariant.FULL -> FullSeam(
-                model = model,
-                actions = actions,
-                topInset = topInset,
-                bottomInset = bottomInset,
-            )
+                BravaisSeamVariant.FULL -> FullSeam(
+                    model = shownModel,
+                    actions = actions,
+                    topInset = topInset,
+                    bottomInset = bottomInset,
+                )
 
-            BravaisSeamVariant.NONE -> Unit
+                BravaisSeamVariant.NONE -> Unit
+            }
         }
     }
 }
@@ -623,3 +681,9 @@ private fun SectionCell(
         }
     }
 }
+
+/** 缝内容翻出：起步慢、越转越快（与磁贴翻牌一致）。 */
+private val SeamFlipOutEase = CubicBezierEasing(0.4f, 0f, 1f, 1f)
+
+/** 缝内容翻回：落定变慢。 */
+private val SeamFlipInEase = CubicBezierEasing(0f, 0f, 0.2f, 1f)

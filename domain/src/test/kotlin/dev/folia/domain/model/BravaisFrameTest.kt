@@ -110,4 +110,39 @@ class BravaisFrameTest {
         assertTrue(f.collapsed)
         assertFalse(f.collapsedSideLeft)
     }
+
+    /** 契约 18 号 §4.2：缝宽 0.36s、相机让位 0.42s，两条补间可以停在不同进度。 */
+    @Test
+    fun `相机让位可以比缝宽慢半拍`() {
+        val f = BravaisFrameGeometry.compute(
+            center = BravaisWorldPoint(0f, 0f),
+            anchorX = 0f,
+            viewWidth = 1280f,
+            viewHeight = 800f,
+            scale = 0.65f,
+            openWidth = 120f,
+            cameraOpenWidth = 60f,
+        )
+        // 缝已经开到 120（0.36s 时钟），两半墙还停在 60 的让位（0.42s 时钟）。
+        assertEquals(120f, f.seamWidth, 0.01f)
+        val pad = (BravaisMetrics.GAP / 2f) * 0.65f
+        assertEquals(60f + 2 * pad, f.rightX - f.leftX, 0.01f)
+        assertEquals(640f, (f.leftX + f.rightX) / 2f, 0.01f)
+    }
+
+    @Test
+    fun `缝已合拢但墙还没合上时不判收起`() {
+        val f = BravaisFrameGeometry.compute(
+            center = BravaisWorldPoint(0f, 0f),
+            anchorX = 0f,
+            viewWidth = 1280f,
+            viewHeight = 800f,
+            scale = 0.65f,
+            openWidth = 0f,
+            cameraOpenWidth = 80f,
+        )
+        assertFalse(f.collapsed)
+        assertFalse(f.seamVisible)
+        assertTrue(f.rightX - f.leftX > 0f)
+    }
 }

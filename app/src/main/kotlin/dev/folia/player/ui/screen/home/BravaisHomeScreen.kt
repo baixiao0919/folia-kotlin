@@ -42,6 +42,9 @@ fun BravaisHomeScreen(
     onOpenSearch: (String) -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenCollection: (HomeCard) -> Unit,
+    nowPlayingAlbumId: Long? = null,
+    reducedMotion: Boolean = dev.folia.player.ui.theme.LocalReducedMotion.current,
+    dynamicBackground: Boolean = true,
     wallLookViewModel: LibraryWallLookViewModel = hiltViewModel(),
 ) {
     val wallLook by wallLookViewModel.state.collectAsStateWithLifecycle()
@@ -64,6 +67,9 @@ fun BravaisHomeScreen(
             onOpenSearch = { onOpenSearch("") },
             onOpenSettings = onOpenSettings,
             onOpenPlayer = onOpenPlayer,
+            nowPlayingAlbumId = nowPlayingAlbumId,
+            reducedMotion = reducedMotion,
+            dynamicBackground = dynamicBackground,
         )
 
         when {
