@@ -1,6 +1,7 @@
 package dev.folia.player.integration
 
 import android.content.Context
+import android.os.Build
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,11 +43,30 @@ object CrashLog {
 
     private fun write(context: Context, thread: Thread, error: Throwable) {
         val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        // Compose 的异常栈以框架帧开头，截图前 1800 字符根本看不到自己的代码。
+        // 所以把 dev.folia 的帧单独提到最前面，截图第一屏就能定位到文件与行号。
+        val appFrames = error.stackTrace
+            .filter { it.className.startsWith("dev.folia") }
+            .take(8)
         val body = buildString {
             appendLine("时间：$stamp")
+            appendLine("版本：${versionName(context)}")
+            appendLine("设备：${Build.MANUFACTURER} ${Build.MODEL} / API ${Build.VERSION.SDK_INT}")
             appendLine("线程：${thread.name}")
+            appendLine("异常：${error.javaClass.name}: ${error.message?.take(300)}")
+            if (appFrames.isNotEmpty()) {
+                appendLine()
+                appendLine("业务帧：")
+                appFrames.forEach { appendLine("  at $it") }
+            }
+            appendLine()
+            appendLine("完整堆栈：")
             appendLine(error.stackTraceToString())
         }.take(MAX_CHARS)
         File(context.filesDir, FILE_NAME).writeText(body)
     }
+
+    private fun versionName(context: Context): String = runCatching {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    }.getOrNull() ?: "?"
 }

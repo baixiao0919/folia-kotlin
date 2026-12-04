@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,10 +54,9 @@ fun PanelEqualizerTab(
     val prescription by toneViewModel.state.collectAsStateWithLifecycle()
     val enabledBands = remember(prescription) { prescription.peq.count { it.enabled } }
 
+    // 滚动由 UnifiedPanel 的统一内容区负责（外面已有 verticalScroll），内层不能再套。
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FoliaSpacing.sm),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

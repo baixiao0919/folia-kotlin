@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,10 +58,10 @@ fun PanelConsoleTab(
     val stages = remember(prescription) { AudioChain.stateOf(prescription) }
     val activeCount = stages.count { it.active }
 
+    // 滚动由 UnifiedPanel 的统一内容区负责（外面已有 verticalScroll）。
+    // 这里再套一层会让内层在无穷高度约束下测量，直接抛 CheckScrollableContainerConstraints。
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FoliaSpacing.sm),
     ) {
         ChainReadout(
