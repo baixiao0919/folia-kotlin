@@ -15,12 +15,17 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.folia.domain.model.Track
 import dev.folia.player.state.home.HomeCard
 import dev.folia.player.state.home.HomeCardType
@@ -28,7 +33,10 @@ import dev.folia.player.ui.feature.hexgrid.state.rememberHexGridCamera
 import dev.folia.player.ui.feature.hexgrid.view.HexGridChrome
 import dev.folia.player.ui.feature.hexgrid.view.HexGridItemUi
 import dev.folia.player.ui.feature.hexgrid.view.HexGridView
+import dev.folia.player.ui.feature.hexgrid.view.PolaroidLayout
+import dev.folia.player.ui.feature.morph.LocalMorphFlight
 import dev.folia.player.ui.kit.foliaClickable
+import dev.folia.player.ui.settings.SettingsViewModel
 import dev.folia.player.ui.theme.FoliaSpacing
 import dev.folia.player.ui.theme.FoliaTheme
 import dev.folia.player.ui.theme.FoliaType
@@ -50,7 +58,17 @@ fun CollectionScreen(
     loadCover: suspend (Long, Int) -> Bitmap?,
     onBack: () -> Unit,
     onPlay: (List<Track>, Int) -> Unit,
+    /** 正在播放的曲目 id：对应卡勾描边（契约 21 号 §4.3）。 */
+    currentTrackId: String? = null,
+    settingsViewModel: SettingsViewModel = hiltViewModel(),
 ) {
+    val settings by settingsViewModel.values.collectAsStateWithLifecycle()
+    // 网格视觉参数（契约 21 号 §3 / 23 号主页组）：全出血封面、方形卡、最小缩放与透明度。
+    val fullBleed = settings["grid_view_full_bleed_cover"] == "true"
+    val squareCards = settings["grid_view_square_card"] == "true"
+    val minCardScale = settings["grid_view_min_card_scale"]?.toFloatOrNull() ?: 0.45f
+    val minCardOpacity = settings["grid_view_min_card_opacity"]?.toFloatOrNull() ?: 0.4f
+    val layoutMode = if (fullBleed) PolaroidLayout.FULL_BLEED else PolaroidLayout.POLAROID
     val resolved = remember(card.trackIds, tracks) {
         card.trackIds.mapNotNull { id -> tracks.firstOrNull { it.id == id } }
     }
@@ -81,13 +99,26 @@ fun CollectionScreen(
                     )
                 }
             }
-            HexGridView(
-                items = items,
-                camera = camera,
-                loadCover = loadCover,
-                onSelect = { index -> onPlay(resolved, index) },
-                emptyMessage = "这个集合里还没有歌",
-            )
+            // 移形换影的落点：把网格容器实测矩形交给飞行层（契约 18 号 §4.5 D9）。
+            val morph = LocalMorphFlight.current
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { morph?.land(it.boundsInRoot()) },
+            ) {
+                HexGridView(
+                    items = items,
+                    camera = camera,
+                    loadCover = loadCover,
+                    onSelect = { index -> onPlay(resolved, index) },
+                    emptyMessage = "这个集合里还没有歌",
+                    currentId = currentTrackId,
+                    layoutMode = layoutMode,
+                    minCardScale = minCardScale,
+                    minCardOpacity = minCardOpacity,
+                    squareCards = squareCards,
+                )
+            }
             HexGridChrome(
                 title = card.name,
                 subtitle = sectionLabel(card) +

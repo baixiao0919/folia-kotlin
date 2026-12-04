@@ -1,26 +1,22 @@
 package dev.folia.player.ui.tone
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,53 +28,93 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.folia.domain.model.SchemeLibrary
 import dev.folia.player.tone.ToneViewModel
+import dev.folia.player.ui.insets.safePadding
+import dev.folia.player.ui.kit.FoliaChip
+import dev.folia.player.ui.kit.FoliaIconButton
+import dev.folia.player.ui.kit.FoliaSegmented
+import dev.folia.player.ui.kit.FoliaTextButton
+import dev.folia.player.ui.theme.FoliaSpacing
+import dev.folia.player.ui.theme.FoliaTheme
+import dev.folia.player.ui.theme.FoliaType
 
 /**
  * 调音页外壳：只负责"在哪一层"和把同一个 ViewModel 分发给两个无状态面板。
  * 两个面板之间没有任何引用——共享状态靠同一份 [ToneViewModel.state]，
  * 不是靠互相调用，所以以后加第二、第三个层也不会长成网。
+ *
+ * 视觉与播放页/设置页保持一致：只用 Folia kit 的组件与令牌，不引 Material3 的
+ * TabRow/Surface。调音页此前是唯一整页使用 Material3 外壳的地方，既样式割裂，
+ * 也让"某个 M3 控件在异常数值下抛错"直接变成整页闪退；这里把外壳换掉。
  */
 @Composable
 fun ToneScreen(
     onBack: () -> Unit,
     viewModel: ToneViewModel = hiltViewModel(),
 ) {
-    val prescription by viewModel.state.collectAsStateWithLifecycle()
-    val library by viewModel.schemes.collectAsStateWithLifecycle()
+    val raw by viewModel.state.collectAsStateWithLifecycle()
+    // 存储/引擎往返一次也可能带回 NaN；面板里的滑杆不接受非有限值，先归一。
+    val prescription = remember(raw) { raw.sanitized() }
+    val rawLibrary by viewModel.schemes.collectAsStateWithLifecycle()
+    // 存储损坏时可能读到空列表：SchemeBar 会取 active，空列表会抛 NoSuchElement。
+    // normalized() 保证"永远至少有一套方案"。
+    val library = remember(rawLibrary) {
+        if (rawLibrary.schemes.isEmpty()) rawLibrary.normalized() else rawLibrary
+    }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<SchemeDialog?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    val colors = FoliaTheme.colors
 
     BackHandler(onBack = onBack)
 
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(colors.background),
+    ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 8.dp, end = 12.dp, top = 28.dp, bottom = 4.dp),
+                    .safePadding(top = true)
+                    .padding(
+                        start = FoliaSpacing.xs,
+                        end = FoliaSpacing.md,
+                        top = 6.dp,
+                        bottom = FoliaSpacing.xs,
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onBack) { Text("←") }
+                FoliaIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "调音",
-                        style = MaterialTheme.typography.headlineSmall,
+                        color = colors.primary,
+                        fontSize = FoliaType.headline,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = "多套方案自由切换，参数互不影响",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.textTertiary,
+                        fontSize = FoliaType.tag,
                     )
                 }
-                TextButton(onClick = { confirmReset = true }) { Text("重置") }
+                FoliaTextButton(
+                    text = "重置",
+                    onClick = { confirmReset = true },
+                    color = colors.textSecondary,
+                )
             }
 
             SchemeBar(
@@ -95,18 +131,15 @@ fun ToneScreen(
                 onDelete = { dialog = SchemeDialog.Delete(library.active.id, library.active.name) },
             )
 
-            TabRow(selectedTabIndex = tab) {
-                Tab(
-                    selected = tab == 0,
-                    onClick = { tab = 0 },
-                    text = { Text("简单") },
-                )
-                Tab(
-                    selected = tab == 1,
-                    onClick = { tab = 1 },
-                    text = { Text("高级") },
-                )
-            }
+            FoliaSegmented(
+                options = listOf(0, 1),
+                selected = tab,
+                onSelect = { tab = it },
+                label = { if (it == 0) "简单" else "高级" },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = FoliaSpacing.lg, vertical = FoliaSpacing.xs),
+            )
 
             when (tab) {
                 0 -> SimpleTonePanel(
@@ -203,34 +236,22 @@ private fun SchemeBar(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 2.dp),
+            .padding(horizontal = FoliaSpacing.md, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FoliaSpacing.xs),
     ) {
         library.schemes.forEach { scheme ->
-            val active = scheme.id == library.active.id
-            Button(
-                onClick = { if (!active) onSelect(scheme.id) },
-                colors = if (active) {
-                    ButtonDefaults.filledTonalButtonColors()
-                } else {
-                    ButtonDefaults.outlinedButtonColors()
-                },
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier.padding(end = 8.dp),
-            ) {
-                Text(
-                    text = scheme.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 120.dp),
-                )
-            }
+            FoliaChip(
+                label = scheme.name,
+                selected = scheme.id == library.active.id,
+                onClick = { if (scheme.id != library.active.id) onSelect(scheme.id) },
+            )
         }
 
-        TextButton(onClick = onCreate) { Text("＋ 新建") }
+        FoliaTextButton(text = "＋ 新建", onClick = onCreate)
 
         Box {
-            TextButton(onClick = { onMenuOpenChange(true) }) { Text("⋯") }
+            FoliaTextButton(text = "⋯", onClick = { onMenuOpenChange(true) })
             DropdownMenu(
                 expanded = menuOpen,
                 onDismissRequest = { onMenuOpenChange(false) },

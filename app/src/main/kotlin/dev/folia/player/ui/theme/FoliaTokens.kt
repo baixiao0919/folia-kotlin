@@ -1,6 +1,7 @@
 package dev.folia.player.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -261,4 +262,40 @@ object FoliaControl {
 
     /** 设置分组内的行间距 */
     val groupGap: Dp = 12.dp
+}
+
+/**
+ * 播放页玻璃面板专用色（契约 20 号 §2.1）。
+ *
+ * 放在 token 文件里，UI 代码因此不需要出现裸色值。
+ * 注意：Android 无 CSS `backdrop-blur`，玻璃底以高不透明度近似（见偏差登记 D9），
+ * 所以这里的 alpha 比 sonnet 的 `.8` 略高，保证叠在封面上仍能读清文字。
+ */
+object FoliaPanelColors {
+    /** 暗色玻璃底（rgba(28,28,31,.8) 的基色）。 */
+    val glassDark = Color(0xFF1C1C1F)
+
+    /** 日光玻璃底（rgba(244,244,245,.8) 的基色）。 */
+    val glassLight = Color(0xFFF4F4F5)
+
+    /** 暗色面板描边 rgba(255,255,255,.09)。 */
+    val edgeDark = Color(0x17FFFFFF)
+
+    /** 日光面板描边 rgba(0,0,0,.06)。 */
+    val edgeLight = Color(0x0F000000)
+
+    /** 喜欢心（暗）。 */
+    val likeDark = Color(0xFFF2607A)
+
+    /** 喜欢心（日光）。 */
+    val likeLight = Color(0xFFE0354F)
+
+    /** 面板内抬升层（--st-raise 覆写，暗）。 */
+    val raiseDark = Color(0x2EFFFFFF)
+
+    /** 面板玻璃底不透明度：暗色无模糊需略高。 */
+    const val GLASS_ALPHA_DARK = 0.92f
+
+    /** 面板玻璃底不透明度：日光。 */
+    const val GLASS_ALPHA_LIGHT = 0.95f
 }

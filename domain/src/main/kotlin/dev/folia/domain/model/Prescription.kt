@@ -39,6 +39,31 @@ data class Prescription(
     /** 简单层写入：改的是同一份 width，高级层立刻看到同一个值。 */
     fun withWidthPercent(percent: Int): Prescription =
         copy(width = (percent / 100f).coerceIn(0f, 2f))
+
+    /**
+     * 有限性兜底。
+     *
+     * 存储解码、proto 传参、滑杆回调任意一处漏进 NaN / ±Inf，都会让 Material 滑杆在
+     * `calcFraction` 里炸掉（NaN 参与比较永远为 false，分数越界），表现就是"一进调音页
+     * 就闪退"。这里把每个数值字段夹回合法区间，并把非有限值换回中性：
+     * 宁可听感回到原声，也不能让界面崩。
+     */
+    fun sanitized(): Prescription = copy(
+        replayGainDb = replayGainDb.orZero().coerceIn(-30f, 30f),
+        preampDb = preampDb.orZero().coerceIn(-24f, 12f),
+        width = width.orOne().coerceIn(0f, 2f),
+        bassDb = bassDb.orZero().coerceIn(-12f, 12f),
+        trebleDb = trebleDb.orZero().coerceIn(-12f, 12f),
+        crossfeed = crossfeed.orZero().coerceIn(0f, 1f),
+        limiterThresholdDb = limiterThresholdDb.orZero().coerceIn(-12f, 0f),
+        loudnessAmount = loudnessAmount.orZero().coerceIn(0f, 1f),
+        balance = balance.orZero().coerceIn(-1f, 1f),
+        peq = peq.map { it.sanitized() },
+    )
+
+    private fun Float.orZero(): Float = if (isFinite()) this else 0f
+
+    private fun Float.orOne(): Float = if (isFinite()) this else 1f
 }
 
 enum class FilterType { PEAK, LOW_SHELF, HIGH_SHELF, LOW_PASS, HIGH_PASS }
@@ -52,4 +77,11 @@ data class PeqBand(
     val freqHz: Float = 1000f,
     val gainDb: Float = 0f,
     val q: Float = 0.707f,
-)
+) {
+    /** 与 [Prescription.sanitized] 同义：频点/增益/Q 夹回合法区间。 */
+    fun sanitized(): PeqBand = copy(
+        freqHz = if (freqHz.isFinite()) freqHz.coerceIn(20f, 20000f) else 1000f,
+        gainDb = if (gainDb.isFinite()) gainDb.coerceIn(-24f, 24f) else 0f,
+        q = if (q.isFinite()) q.coerceIn(0.1f, 18f) else 0.707f,
+    )
+}

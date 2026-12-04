@@ -1,11 +1,21 @@
 package dev.folia.player.ui.feature.home
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,11 +29,15 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -41,6 +55,7 @@ import dev.folia.player.ui.theme.FoliaType
  * 三等分布局（左标题+设置钮 / 中一级页签胶囊 / 右搜索框），py-8 px-4。
  * 紧凑档推拉门 / 页签菜单 / 扫描气泡是桌面窗口行为，移动端不适用（差异表 H4）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeHeader(
     activeTab: HomeTab,
@@ -49,7 +64,11 @@ fun HomeHeader(
     onSearchQueryChange: (String) -> Unit,
     onSearchSubmit: () -> Unit,
     onOpenSettings: () -> Unit,
+    /** 命令面板（长按标题打开）：触屏没有 Cmd+K，标题是最稳的隐藏入口。 */
+    onOpenCommands: () -> Unit = {},
     modifier: Modifier = Modifier,
+    /** 媒体库扫描中（契约 21 号 §1.4 的进度环；原型是百分比 conic-gradient，这里用不定长弧）。 */
+    scanning: Boolean = false,
 ) {
     val colors = FoliaTheme.colors
     val isDaylight = !colors.isDark
@@ -67,6 +86,10 @@ fun HomeHeader(
                 color = colors.primary.copy(alpha = 0.9f),
                 fontSize = FoliaType.homeTitle,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.combinedClickable(
+                    onClick = {},
+                    onLongClick = onOpenCommands,
+                ),
             )
             Icon(
                 imageVector = Icons.Filled.Settings,
@@ -79,6 +102,11 @@ fun HomeHeader(
                     .foliaClickable(onClick = onOpenSettings)
                     .padding(FoliaSizeSettings.iconInner),
             )
+
+            // 扫描进度环：真正在扫时才出现，转一圈 1.1s（契约 21 号 §1.4）。
+            if (scanning) {
+                ScanningRing()
+            }
 
             Spacer(Modifier.weight(1f))
 
@@ -101,6 +129,39 @@ fun HomeHeader(
             contentAlignment = Alignment.Center,
         ) {
             HomeTabBar(active = activeTab, onSelect = onTabSelected)
+        }
+    }
+}
+
+/** 扫描进度环：不定长弧（90°）+ 1.1s 匀速旋转（契约 21 号 §1.4 的 conic-gradient 进度环）。 */
+@Composable
+private fun ScanningRing() {
+    val colors = FoliaTheme.colors
+    val transition = rememberInfiniteTransition(label = "scanning")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "scanningAngle",
+    )
+    Box(
+        modifier = Modifier
+            .padding(start = FoliaSpacing.md)
+            .size(20.dp)
+            .graphicsLayer { rotationZ = angle },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawArc(
+                color = colors.accent,
+                startAngle = -90f,
+                sweepAngle = 90f,
+                useCenter = false,
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+            )
         }
     }
 }

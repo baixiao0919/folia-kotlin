@@ -42,3 +42,21 @@ fun Modifier.foliaClickable(
             onClick = onClick,
         )
 }
+
+/**
+ * 无按压缩放的点击：给整块容器用（面板卡片、遮罩、整张海报）。
+ * 大块内容跟着缩 0.92 会像整页被按下去，这里只取点击语义。
+ */
+@Composable
+fun Modifier.foliaTap(
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier {
+    val interaction = remember { MutableInteractionSource() }
+    return clickable(
+        interactionSource = interaction,
+        indication = null,
+        enabled = enabled,
+        onClick = onClick,
+    )
+}

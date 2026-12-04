@@ -65,8 +65,9 @@ class ToneSession(
             if (touched) return@launch
             val library = stored.normalized()
             _schemes.value = library
-            _state.value = library.active.prescription
-            player.apply(library.active.prescription)
+            val safe = library.active.prescription.sanitized()
+            _state.value = safe
+            runCatching { player.apply(safe) }
         }
     }
 
@@ -125,10 +126,13 @@ class ToneSession(
 
     /** 统一提交：更新方案库与配方镜像、下发引擎、按需落盘。 */
     private fun apply(library: SchemeLibrary, prescription: Prescription, immediate: Boolean) {
-        _schemes.value = library
-        _state.value = prescription
-        player.apply(prescription)
-        if (immediate) persistNow(library) else schedulePersist(library)
+        val safe = prescription.sanitized()
+        val safeLibrary = if (safe == prescription) library else library.withActivePrescription(safe)
+        _schemes.value = safeLibrary
+        _state.value = safe
+        // 引擎拒绝/未就绪不应让 UI 线程崩：调音是"可以失败"的操作，界面必须留着。
+        runCatching { player.apply(safe) }
+        if (immediate) persistNow(safeLibrary) else schedulePersist(safeLibrary)
     }
 
     /** 参数拖动：合并高频写，静默期后只落一次。 */

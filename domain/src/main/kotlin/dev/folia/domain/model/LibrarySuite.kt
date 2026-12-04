@@ -73,6 +73,15 @@ data class LibrarySuiteIndex(
     fun resolveId(id: LibrarySuiteId): LibrarySuiteId = if (id in available) id else defaultSuite
 }
 
+/**
+ * 交接能力（契约 18 号 §4.6 D6）：bravais 声明 `stageWallHandoff: true`（进/出 Lattice 时两面墙
+ * 短暂同时挂载、翻牌交接），grid / TUI 不声明。
+ *
+ * 本期 Lattice（队列拼贴）不在范围内，所以交接以「整层淡入淡出」代替（契约允许的降级），
+ * 但能力位保留：将来 Lattice 落地时直接读它决定是否走完整交接。
+ */
+fun LibrarySuiteId.stageWallHandoff(): Boolean = this == LibrarySuiteId.BRAVAIS
+
 /** 激活判断：suite 之外只有这一处判断「当前是不是哪套」（对应 sonnet `*LibraryActive.ts`）。 */
 fun isGridActive(activeSuiteId: LibrarySuiteId): Boolean = activeSuiteId == LibrarySuiteId.GRID
 

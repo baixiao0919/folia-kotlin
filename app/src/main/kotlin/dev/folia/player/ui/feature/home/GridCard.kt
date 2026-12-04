@@ -23,6 +23,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -85,13 +86,29 @@ fun GridCard(
     coverSize: Dp,
     loadCover: suspend (Long, Int) -> Bitmap?,
     modifier: Modifier = Modifier,
+    /** 正在播放（契约 21 号 §4.3）：2dp 强调色描边 + 内发光，替代普通发丝线。 */
+    isCurrent: Boolean = false,
 ) {
     val colors = FoliaTheme.colors
     Column(
         modifier = modifier
             .width(coverSize)
             .clip(RoundedCornerShape(FoliaRadius.xl))
-            .border(1.dp, colors.line2, RoundedCornerShape(FoliaRadius.xl))
+            .border(
+                width = if (isCurrent) 2.dp else 1.dp,
+                color = if (isCurrent) colors.accent else colors.line2,
+                shape = RoundedCornerShape(FoliaRadius.xl),
+            )
+            .background(
+                if (isCurrent) {
+                    Brush.horizontalGradient(
+                        0f to colors.accent.copy(alpha = 0.14f),
+                        0.2f to Color.Transparent,
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+            )
             .padding(16.dp),
     ) {
         CardCover(

@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import dev.folia.player.ui.theme.FoliaEase
 import dev.folia.player.ui.theme.FoliaMotion
@@ -21,8 +22,9 @@ import dev.folia.player.ui.theme.FoliaSize
 import dev.folia.player.ui.theme.FoliaTheme
 
 /**
- * 通用开关（对应 kit/Toggle）：40×24，拇指 20dp，220ms ease-out 滑动。
- * 开启态轨道用强调色，关闭态用 [FoliaTheme.colors.track]（primary 17%）。
+ * 通用开关（对应 kit/Toggle，契约 19 号 §4.2）：
+ * 跑道 48×24、内边距 4、拇指 16×16，开启态固定灰蓝 rgba(114,119,134)，关闭态 primary 15%。
+ * 移动 220ms ease-out；禁用时 overall 0.4。
  */
 @Composable
 fun FoliaToggle(
@@ -32,8 +34,8 @@ fun FoliaToggle(
     enabled: Boolean = true,
 ) {
     val colors = FoliaTheme.colors
-    val trackColor = if (checked) colors.accent else colors.track
-    val alpha = if (enabled) 1f else 0.38f
+    val trackColor = if (checked) TOGGLE_ON_COLOR else colors.primary.copy(alpha = 0.15f)
+    val alpha = if (enabled) 1f else 0.4f
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) TOGGLE_TRAVEL else 0.dp,
         animationSpec = tween(FoliaMotion.moveMs, easing = FoliaEase.out),
@@ -42,15 +44,15 @@ fun FoliaToggle(
 
     Box(
         modifier = modifier
-            .size(width = FoliaSize.toggleWidth, height = FoliaSize.toggleHeight)
+            .size(width = TOGGLE_WIDTH, height = TOGGLE_HEIGHT)
             .clip(FoliaRadius.pill)
-            .background(trackColor.copy(alpha = alpha))
-            .foliaClickable(enabled = enabled) { onCheckedChange(!checked) },
+            .background(trackColor.copy(alpha = trackColor.alpha * alpha))
+            .foliaClickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(TOGGLE_PADDING),
     ) {
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(horizontal = 2.dp)
                 .offset(x = thumbOffset)
                 .size(THUMB_DIAMETER)
                 .clip(CircleShape)
@@ -59,5 +61,14 @@ fun FoliaToggle(
     }
 }
 
-private val TOGGLE_TRAVEL = 16.dp
-private val THUMB_DIAMETER = 20.dp
+/** 48×24 跑道。 */
+private val TOGGLE_WIDTH = 48.dp
+private val TOGGLE_HEIGHT = 24.dp
+private val TOGGLE_PADDING = 4.dp
+
+/** 拇指 16，行程 = 48 − 4×2 − 16 = 24。 */
+private val THUMB_DIAMETER = 16.dp
+private val TOGGLE_TRAVEL = 24.dp
+
+/** 开启态固定灰蓝（契约 §4.2，不跟随强调色）。 */
+private val TOGGLE_ON_COLOR = Color(0xFF727786)

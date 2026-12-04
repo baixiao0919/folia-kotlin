@@ -105,6 +105,8 @@ fun PolaroidCard(
     onCenter: () -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 正在播放（契约 21 号 §4.3）：2dp 强调色描边 + 内发光。 */
+    isCurrent: Boolean = false,
 ) {
     val colors = FoliaTheme.colors
     val shape = RoundedCornerShape(FoliaHexGrid.cardRadius)
@@ -121,7 +123,21 @@ fun PolaroidCard(
                 shape = shape,
             )
             .clip(shape)
-            .border(FoliaHexGrid.cardBorder, colors.line2, shape)
+            .border(
+                width = if (isCurrent) 2.dp else FoliaHexGrid.cardBorder,
+                color = if (isCurrent) colors.accent else colors.line2,
+                shape = shape,
+            )
+            .background(
+                if (isCurrent) {
+                    Brush.horizontalGradient(
+                        0f to colors.accent.copy(alpha = 0.18f),
+                        0.18f to Color.Transparent,
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+                },
+            )
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

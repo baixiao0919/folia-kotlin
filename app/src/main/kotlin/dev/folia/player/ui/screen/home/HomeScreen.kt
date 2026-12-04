@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
@@ -38,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.folia.domain.model.isBravaisActive
 import dev.folia.player.state.home.HomeCard
 import dev.folia.player.state.home.HomeContent
@@ -67,14 +70,28 @@ import dev.folia.player.ui.theme.FoliaType
 fun HomeScreen(
     homeViewModel: HomeViewModel = hiltViewModel(),
     suiteViewModel: LibrarySuiteViewModel = hiltViewModel(),
+    playerViewModel: dev.folia.player.ui.PlayerViewModel = hiltViewModel(),
     onOpenSettings: () -> Unit,
+    onOpenCommands: () -> Unit = {},
     onOpenSearch: (String) -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenCollection: (HomeCard) -> Unit,
+    /** 「降低拼贴动态」：只影响 bravais 墙，不影响控件微动效。 */
+    reducedMotion: Boolean = false,
+    /** 「禁用首页动态背景」：关掉墙的倾斜。 */
+    dynamicBackground: Boolean = true,
 ) {
     val content by homeViewModel.content.collectAsStateWithLifecycle()
     val scanning by homeViewModel.scanning.collectAsStateWithLifecycle()
     val activeSuite by suiteViewModel.active.collectAsStateWithLifecycle()
+    // 正在播放的曲目（跨页共享同一个 Activity 级 PlayerViewModel）：墙上/卡流上勾「正在播放」。
+    // 只订阅「专辑 id 的变化」，播放进度的高频快照不会让首页整页重组。
+    val nowPlayingAlbumFlow = remember(playerViewModel) {
+        playerViewModel.snapshot
+            .map { it.currentTrack?.albumId?.takeIf { id -> id >= 0 } }
+            .distinctUntilChanged()
+    }
+    val nowPlayingAlbumId by nowPlayingAlbumFlow.collectAsStateWithLifecycle(initialValue = null)
 
     val context = LocalContext.current
     val permission = rememberAudioPermission()
@@ -97,6 +114,9 @@ fun HomeScreen(
             onOpenSearch = onOpenSearch,
             onOpenPlayer = onOpenPlayer,
             onOpenCollection = onOpenCollection,
+            nowPlayingAlbumId = nowPlayingAlbumId,
+            reducedMotion = reducedMotion,
+            dynamicBackground = dynamicBackground,
         )
     } else {
         GridHome(
@@ -120,9 +140,11 @@ private fun GridHome(
     loadCover: suspend (Long, Int) -> Bitmap?,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenCommands: () -> Unit = {},
     onOpenSearch: (String) -> Unit,
     onOpenPlayer: () -> Unit,
     onOpenCollection: (HomeCard) -> Unit,
+    nowPlayingAlbumId: Long? = null,
 ) {
     var activeTab by rememberSaveable { mutableStateOf(HomeTab.LOCAL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -141,6 +163,8 @@ private fun GridHome(
                 // PC runSearch：提交后把首页让给搜索结果页；词随行走。
                 onSearchSubmit = { onOpenSearch(searchQuery.trim()) },
                 onOpenSettings = onOpenSettings,
+                onOpenCommands = onOpenCommands,
+                scanning = scanning,
             )
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -152,6 +176,7 @@ private fun GridHome(
                         ready = state,
                         loadCover = loadCover,
                         onOpenCollection = onOpenCollection,
+                        nowPlayingAlbumId = nowPlayingAlbumId,
                     )
                 }
             }
@@ -208,6 +233,7 @@ private fun HomeBody(
     ready: HomeContent.Ready,
     loadCover: suspend (Long, Int) -> Bitmap?,
     onOpenCollection: (HomeCard) -> Unit,
+    nowPlayingAlbumId: Long? = null,
 ) {
     var sectionState by rememberSaveable(stateSaver = LocalSectionStateSaver) { mutableStateOf(LocalSectionState()) }
 
@@ -246,6 +272,7 @@ private fun HomeBody(
                 onSelect = { card, _ -> onOpenCollection(card) },
                 loadCover = loadCover,
                 emptyMessage = emptyMessage,
+                nowPlayingAlbumId = nowPlayingAlbumId,
             )
         }
     }

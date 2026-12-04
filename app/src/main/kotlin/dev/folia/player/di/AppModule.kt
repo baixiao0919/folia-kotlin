@@ -7,15 +7,19 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dev.folia.data.DataStoreDeviceProfileRepository
 import dev.folia.data.DataStoreFavoritesRepository
 import dev.folia.data.DataStoreLibrarySuiteRepository
 import dev.folia.data.DataStoreLibraryWallLookRepository
 import dev.folia.data.DataStorePlaybackRestoreStore
 import dev.folia.data.DataStorePlaylistRepository
 import dev.folia.data.DataStorePresetRepository
+import dev.folia.data.DataStoreScratchpadRepository
+import dev.folia.data.DataStoreSettingsRepository
 import dev.folia.data.DataStoreThemeRepository
 import dev.folia.data.MediaStoreMusicLibrary
 import dev.folia.domain.model.Track
+import dev.folia.domain.repository.DeviceProfileRepository
 import dev.folia.domain.repository.FavoritesRepository
 import dev.folia.domain.repository.LibrarySuiteRepository
 import dev.folia.domain.repository.LibraryWallLookRepository
@@ -25,6 +29,8 @@ import dev.folia.domain.repository.PlayerController
 import dev.folia.domain.repository.PlaylistRepository
 import dev.folia.domain.repository.PresetRepository
 import dev.folia.domain.repository.QueueController
+import dev.folia.domain.repository.ScratchpadRepository
+import dev.folia.domain.repository.SettingsRepository
 import dev.folia.domain.repository.ThemeRepository
 import dev.folia.domain.tone.ToneController
 import dev.folia.domain.tone.ToneSession
@@ -68,6 +74,11 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideScratchpadRepository(@ApplicationContext context: Context): ScratchpadRepository =
+        DataStoreScratchpadRepository(context)
+
+    @Provides
+    @Singleton
     fun provideFavoritesRepository(@ApplicationContext context: Context): FavoritesRepository =
         DataStoreFavoritesRepository(context)
 
@@ -95,6 +106,18 @@ object AppModule {
     @Singleton
     fun provideThemeRepository(@ApplicationContext context: Context): ThemeRepository =
         DataStoreThemeRepository(context)
+
+    /** 设备画像（契约 22 号）：横竖屏 / 缩放档 / 方向锁定的单一真源。 */
+    @Provides
+    @Singleton
+    fun provideDeviceProfileRepository(@ApplicationContext context: Context): DeviceProfileRepository =
+        DataStoreDeviceProfileRepository(context)
+
+    /** 通用设置（契约 19/23 号）：一项设置一个稳定字符串键。 */
+    @Provides
+    @Singleton
+    fun provideSettingsRepository(@ApplicationContext context: Context): SettingsRepository =
+        DataStoreSettingsRepository(context)
 
     /** 资料库界面（suite）选择：与颜色主题正交，独立存储（契约 11 号 §2.4）。 */
     @Provides

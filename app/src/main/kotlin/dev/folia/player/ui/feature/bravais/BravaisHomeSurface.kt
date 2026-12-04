@@ -60,6 +60,8 @@ data class BravaisCardUi(
     val tag: String,
     val coverAlbumId: Long,
     val trackCount: Int,
+    /** 曲目卡（集合页里的歌）：单击就地展开，再点播放；集合卡（歌单/专辑）单击进层。 */
+    val isTrack: Boolean = false,
 )
 
 /** 播放条是浮层：缝的底部工具列给它让位（约胶囊高 + 上下外边距）。 */
@@ -84,6 +86,12 @@ fun BravaisHomeSurface(
     onOpenSettings: () -> Unit,
     onOpenPlayer: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 当前播放曲目所属专辑（-1 / null = 没有在播）：用来给对应磁贴勾「正在播放」描边。 */
+    nowPlayingAlbumId: Long? = null,
+    /** 「降低拼贴动态」：影响墙的翻牌 / 缝开合 / 倾斜。 */
+    reducedMotion: Boolean = dev.folia.player.ui.theme.LocalReducedMotion.current,
+    /** 「禁用首页动态背景」：关掉时整层不倾斜。 */
+    dynamicBackground: Boolean = true,
 ) {
     var tab by rememberSaveable { mutableStateOf(BravaisViewTab.PLAYLIST) }
     var section by rememberSaveable { mutableStateOf(BravaisSection.FOLDERS) }
@@ -98,6 +106,10 @@ fun BravaisHomeSurface(
         else -> emptyList()
     }
     val density = LocalDensity.current.density
+    // 当前播放对应的墙卡：按封面专辑 id 对齐（曲目卡的 coverAlbumId 就是专辑 id）。
+    val currentCardId = cards.firstOrNull {
+        nowPlayingAlbumId != null && it.coverAlbumId >= 0 && it.coverAlbumId == nowPlayingAlbumId
+    }?.id
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val widthDp = constraints.maxWidth / density
@@ -113,6 +125,9 @@ fun BravaisHomeSurface(
             seamLevel = level,
             modifier = Modifier.fillMaxSize(),
             seamLabel = tab.label,
+            currentCardId = currentCardId,
+            reducedMotion = reducedMotion,
+            dynamicBackground = dynamicBackground,
             seam = {
                 BravaisSeam(
                     model = BravaisSeamModel(
@@ -152,6 +167,8 @@ fun BravaisHomeSurface(
                     bottomInset = PlayerClearance,
                     seeThrough = wallLook.look != LibraryWallLook.SOLID,
                     seamClear = wallLook.seamClear,
+                    // 换页签 / 换二级 / 换档 = 换一屏内容：整块翻一次（契约 18 号 §4.2 D4）。
+                    contentKey = "${tab.key}/${section.key}/${level.name}",
                 )
             },
         )

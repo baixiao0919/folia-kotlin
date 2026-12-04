@@ -10,6 +10,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import dev.folia.domain.model.FoliaTheme as DomainFoliaTheme
+import dev.folia.domain.model.ThemeColorMath
 import dev.folia.domain.model.ThemeMode
 
 /** 运行时颜色 Token 注入点：UI 只读 `FoliaTheme.colors.*`，不直接构造颜色。 */
@@ -63,10 +64,25 @@ private fun schemeFor(theme: DomainFoliaTheme): ColorScheme {
     )
 }
 
-/** Folia 主题外壳：提供 FoliaColors + MaterialTheme。 */
+/**
+ * Folia 主题外壳：提供 FoliaColors + MaterialTheme。
+ *
+ * [accentHex] 是「按歌曲自动切换主题」生成的强调色（`#RRGGBB`）。它只覆盖本帧的 accent，
+ * 不影响持久化的主题模式；null 时原样使用内置主题。
+ */
 @Composable
-fun FoliaThemeRoot(mode: ThemeMode, content: @Composable () -> Unit) {
-    val theme = resolveTheme(mode)
+fun FoliaThemeRoot(mode: ThemeMode, accentHex: String? = null, content: @Composable () -> Unit) {
+    val base = resolveTheme(mode)
+    val theme = androidx.compose.runtime.remember(base, accentHex) {
+        if (accentHex == null) {
+            base
+        } else {
+            runCatching {
+                val rgb = ThemeColorMath.parse(accentHex)
+                base.copy(accent = 0xFF000000L or (rgb.toLong() and 0xFFFFFFL))
+            }.getOrDefault(base)
+        }
+    }
     val colors = FoliaColors.from(theme)
     androidx.compose.runtime.CompositionLocalProvider(LocalFoliaColors provides colors) {
         MaterialTheme(colorScheme = schemeFor(theme), content = content)
