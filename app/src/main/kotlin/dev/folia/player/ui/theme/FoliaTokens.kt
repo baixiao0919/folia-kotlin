@@ -165,9 +165,12 @@ object FoliaBreakpoint {
 }
 
 /**
- * 首页网格滑轨几何（Grid3DSlider.tsx 逐条提取；08 号 §2：世界/布局几何按 1 CSS px = 1 dp）。
+ * 首页横滑卡流几何（Grid3DSlider.tsx 逐条提取；08 号 §2：世界/布局几何按 1 CSS px = 1 dp）。
+ *
+ * A 套（1D 线性滑轨）专属，与 `FoliaHexGrid`（B 套 hex 六边形墙）互不引用、互不混用
+ * （契约 10 号 §0/§13.4）。原 `FoliaGrid` 更名而来，避免与 B 套语义混淆（§13.2 D3）。
  */
-object FoliaGrid {
+object FoliaCardRail {
     /** 48px 卡间距（GRID3D_CARD_GAP） */
     val cardGap: Dp = 48.dp
 

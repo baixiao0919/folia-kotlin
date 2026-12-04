@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import dev.folia.player.state.home.HomeCard
 import dev.folia.player.ui.theme.FoliaBreakpoint
-import dev.folia.player.ui.theme.FoliaGrid
+import dev.folia.player.ui.theme.FoliaCardRail
 import dev.folia.player.ui.theme.FoliaTheme
 import dev.folia.player.ui.theme.FoliaType
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -67,18 +67,18 @@ fun GridSlider(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         // coverSize 分档（Grid3DSlider.tsx:301-316）：窄视口 192 / 平板 218 / 平板横屏 312。
         val coverSize = when {
-            maxWidth < FoliaBreakpoint.mediumMinDp.dp -> FoliaGrid.coverCompact
-            maxWidth < FoliaBreakpoint.expandedMinDp.dp -> FoliaGrid.coverRegular
-            else -> FoliaGrid.coverLarge
+            maxWidth < FoliaBreakpoint.mediumMinDp.dp -> FoliaCardRail.coverCompact
+            maxWidth < FoliaBreakpoint.expandedMinDp.dp -> FoliaCardRail.coverRegular
+            else -> FoliaCardRail.coverLarge
         }
         val density = LocalDensity.current
         val viewportWidthPx = with(density) { maxWidth.toPx() }
         val coverSizePx = with(density) { coverSize.toPx() }
-        val gapPx = with(density) { FoliaGrid.cardGap.toPx() }
+        val gapPx = with(density) { FoliaCardRail.cardGap.toPx() }
         val edgePaddingPx = ((viewportWidthPx - coverSizePx) / 2f).coerceAtLeast(0f)
         val edgePaddingDp = with(density) { edgePaddingPx.toDp() }
-        val transformRangePx = with(density) { FoliaGrid.transformRange.toPx() }
-        val focusLiftPx = with(density) { FoliaGrid.focusLift.toPx() }
+        val transformRangePx = with(density) { FoliaCardRail.transformRange.toPx() }
+        val focusLiftPx = with(density) { FoliaCardRail.focusLift.toPx() }
 
         val listState = rememberLazyListState()
         val scope = rememberCoroutineScope()
@@ -116,11 +116,11 @@ fun GridSlider(
             LazyRow(
                 state = listState,
                 // 卡间距（GRID3D_CARD_GAP = 48）；两端 edgePadding 用 contentPadding（同 PC paddingInline）。
-                horizontalArrangement = Arrangement.spacedBy(FoliaGrid.cardGap),
+                horizontalArrangement = Arrangement.spacedBy(FoliaCardRail.cardGap),
                 // 上下 py-24（96px）：给卡片 1.2 倍缩放留出溢出空间，避免与上方 section 页签行重叠。
                 contentPadding = PaddingValues(
                     horizontal = edgePaddingDp,
-                    vertical = FoliaGrid.verticalPadding,
+                    vertical = FoliaCardRail.verticalPadding,
                 ),
                 modifier = Modifier.fillMaxSize(),
             ) {
@@ -141,7 +141,7 @@ fun GridSlider(
                             } else {
                                 val center = (info.viewportStartOffset + info.viewportEndOffset) / 2f
                                 val t = (abs(item.offset + item.size / 2f - center) / transformRangePx).coerceIn(0f, 1f)
-                                FoliaGrid.maxZ - FoliaGrid.zFalloff * t
+                                FoliaCardRail.maxZ - FoliaCardRail.zFalloff * t
                             }
                         }
                     }
@@ -157,9 +157,9 @@ fun GridSlider(
                                     val center = (info.viewportStartOffset + info.viewportEndOffset) / 2f
                                     val dist = abs(item.offset + item.size / 2f - center)
                                     val t = (dist / transformRangePx).coerceIn(0f, 1f)
-                                    scaleX = FoliaGrid.peakScaleCard - (FoliaGrid.peakScaleCard - FoliaGrid.minScale) * t
+                                    scaleX = FoliaCardRail.peakScaleCard - (FoliaCardRail.peakScaleCard - FoliaCardRail.minScale) * t
                                     scaleY = scaleX
-                                    alpha = maxOf(FoliaGrid.minOpacity, 1f - FoliaGrid.opacityFalloff * t)
+                                    alpha = maxOf(FoliaCardRail.minOpacity, 1f - FoliaCardRail.opacityFalloff * t)
                                     translationY = -focusLiftPx * (1f - t)
                                 }
                             }
