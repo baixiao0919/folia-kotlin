@@ -8,6 +8,8 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import dev.folia.data.DataStoreFavoritesRepository
+import dev.folia.data.DataStoreLibrarySuiteRepository
+import dev.folia.data.DataStoreLibraryWallLookRepository
 import dev.folia.data.DataStorePlaybackRestoreStore
 import dev.folia.data.DataStorePlaylistRepository
 import dev.folia.data.DataStorePresetRepository
@@ -15,6 +17,8 @@ import dev.folia.data.DataStoreThemeRepository
 import dev.folia.data.MediaStoreMusicLibrary
 import dev.folia.domain.model.Track
 import dev.folia.domain.repository.FavoritesRepository
+import dev.folia.domain.repository.LibrarySuiteRepository
+import dev.folia.domain.repository.LibraryWallLookRepository
 import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.PlaybackRestoreStore
 import dev.folia.domain.repository.PlayerController
@@ -91,6 +95,18 @@ object AppModule {
     @Singleton
     fun provideThemeRepository(@ApplicationContext context: Context): ThemeRepository =
         DataStoreThemeRepository(context)
+
+    /** 资料库界面（suite）选择：与颜色主题正交，独立存储（契约 11 号 §2.4）。 */
+    @Provides
+    @Singleton
+    fun provideLibrarySuiteRepository(@ApplicationContext context: Context): LibrarySuiteRepository =
+        DataStoreLibrarySuiteRepository(context)
+
+    /** Bravais 墙面偏好：bravais 专属，不进 FoliaTheme（契约 11 号 B3）。 */
+    @Provides
+    @Singleton
+    fun provideLibraryWallLookRepository(@ApplicationContext context: Context): LibraryWallLookRepository =
+        DataStoreLibraryWallLookRepository(context)
 
     /**
      * 调音会话是"一份状态、两个视图"的唯一持有者。

@@ -38,31 +38,35 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.folia.domain.model.isBravaisActive
 import dev.folia.player.state.home.HomeCard
 import dev.folia.player.state.home.HomeContent
 import dev.folia.player.state.home.HomeTab
 import dev.folia.player.state.home.HomeViewModel
 import dev.folia.player.state.home.LocalSection
-import dev.folia.player.ui.PlayerViewModel
 import dev.folia.player.ui.feature.home.GridSlider
 import dev.folia.player.ui.feature.home.HomeHeader
 import dev.folia.player.ui.feature.home.LocalSectionTabs
 import dev.folia.player.ui.kit.foliaClickable
-import dev.folia.player.ui.player.FloatingPlayerControls
-import dev.folia.player.ui.theme.FoliaRadius
+import dev.folia.player.ui.state.suite.LibrarySuiteViewModel
 import dev.folia.player.ui.theme.FoliaSpacing
 import dev.folia.player.ui.theme.FoliaTheme
 import dev.folia.player.ui.theme.FoliaType
 
 /**
- * 首页（PC Grid3D 的本地库形态）：页头 + 本地 section 页签 + 网格滑轨 + 悬浮播放条。
- * Folia 组（歌单）与本地三 section 真实数据驱动；点击卡片进集合页（真实曲目与播放）。
- * 在线音源 / Navidrome / 舞台 / 队列拼贴入口判定不适用（差异表 D1/D5）。
+ * 首页外壳：**按生效的 suite 分流**，两套 surface 并列。
+ *
+ * - grid → [GridHome]（10 号已落地，本轮不动画面）；
+ * - bravais → [BravaisHomeScreen]（墙面 + 竖栏 + 瀑布墙）。
+ *
+ * 分流只发生在这一层，且外壳**不 import 任何 suite 专属参数**：
+ * Wall Look 只被 BravaisHomeScreen 订阅，grid 分支的代码路径碰不到它（契约 B1 / B2）。
+ * 媒体权限放在外壳：换 suite 不该重新问一次权限。
  */
 @Composable
 fun HomeScreen(
     homeViewModel: HomeViewModel = hiltViewModel(),
-    playerViewModel: PlayerViewModel = hiltViewModel(),
+    suiteViewModel: LibrarySuiteViewModel = hiltViewModel(),
     onOpenSettings: () -> Unit,
     onOpenSearch: (String) -> Unit,
     onOpenPlayer: () -> Unit,
@@ -70,7 +74,7 @@ fun HomeScreen(
 ) {
     val content by homeViewModel.content.collectAsStateWithLifecycle()
     val scanning by homeViewModel.scanning.collectAsStateWithLifecycle()
-    val snapshot by playerViewModel.snapshot.collectAsStateWithLifecycle()
+    val activeSuite by suiteViewModel.active.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val permission = rememberAudioPermission()
@@ -83,6 +87,43 @@ fun HomeScreen(
         if (granted) homeViewModel.refreshLibrary() else launcher.launch(permission)
     }
 
+    if (isBravaisActive(activeSuite)) {
+        BravaisHomeScreen(
+            content = content,
+            scanning = scanning,
+            loadCover = homeViewModel::loadCover,
+            onRefresh = homeViewModel::refreshLibrary,
+            onOpenSettings = onOpenSettings,
+            onOpenSearch = onOpenSearch,
+            onOpenPlayer = onOpenPlayer,
+            onOpenCollection = onOpenCollection,
+        )
+    } else {
+        GridHome(
+            content = content,
+            scanning = scanning,
+            loadCover = homeViewModel::loadCover,
+            onRefresh = homeViewModel::refreshLibrary,
+            onOpenSettings = onOpenSettings,
+            onOpenSearch = onOpenSearch,
+            onOpenPlayer = onOpenPlayer,
+            onOpenCollection = onOpenCollection,
+        )
+    }
+}
+
+/** grid 首页（原有画面，未改结构）。 */
+@Composable
+private fun GridHome(
+    content: HomeContent,
+    scanning: Boolean,
+    loadCover: suspend (Long, Int) -> Bitmap?,
+    onRefresh: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSearch: (String) -> Unit,
+    onOpenPlayer: () -> Unit,
+    onOpenCollection: (HomeCard) -> Unit,
+) {
     var activeTab by rememberSaveable { mutableStateOf(HomeTab.LOCAL) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
@@ -105,26 +146,17 @@ fun HomeScreen(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (val state = content) {
                     HomeContent.Loading -> Unit
-                    HomeContent.Empty -> EmptyLibrary(scanning = scanning, onRetry = homeViewModel::refreshLibrary)
+                    HomeContent.Empty -> EmptyLibrary(scanning = scanning, onRetry = onRefresh)
                     is HomeContent.Ready -> HomeBody(
                         activeTab = activeTab,
                         ready = state,
-                        loadCover = homeViewModel::loadCover,
+                        loadCover = loadCover,
                         onOpenCollection = onOpenCollection,
                     )
                 }
             }
 
-            FloatingPlayerControls(
-                track = snapshot.currentTrack,
-                snapshot = snapshot,
-                loadCover = playerViewModel::loadCover,
-                onToggle = playerViewModel::togglePlayback,
-                onNext = playerViewModel::next,
-                onPrevious = playerViewModel::previous,
-                onSeek = playerViewModel::seekTo,
-                onCycleRepeat = playerViewModel::cycleRepeatMode,
-                onShuffle = playerViewModel::shuffle,
+            HomePlayerBar(
                 onOpenPlayer = onOpenPlayer,
                 modifier = Modifier
                     .navigationBarsPadding()
@@ -182,7 +214,7 @@ private fun HomeBody(
     Column(Modifier.fillMaxSize()) {
         // 二级 section 页签：仅本地页签（PC GridViewTabs；GridMap「全部专辑」入口本轮不做，差异表 H2）。
         if (activeTab == HomeTab.LOCAL) {
-            androidx.compose.foundation.layout.Box(
+            Box(
                 Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {
@@ -206,7 +238,7 @@ private fun HomeBody(
             HomeTab.LOCAL -> sectionState.section.emptyMessage
         }
 
-        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+        Box(Modifier.weight(1f)) {
             GridSlider(
                 cards = cards,
                 focusedIndex = sectionState.focusedIndex,
@@ -219,14 +251,15 @@ private fun HomeBody(
     }
 }
 
-/** 空曲库（PC LocalGrid3DView isEmptyLibrary：图标 + 文案；导入动作移动端不适用，提供重扫）。 */
+/** 空 / 正在扫描（PC LocalGrid3DView isEmptyLibrary）。 */
 @Composable
 private fun EmptyLibrary(
     scanning: Boolean,
     onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        Modifier
+        modifier = modifier
             .fillMaxSize()
             .padding(FoliaSpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,

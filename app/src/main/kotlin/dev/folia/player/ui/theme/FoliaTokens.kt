@@ -209,8 +209,7 @@ object FoliaCardRail {
 }
 
 /** 首页页签胶囊（Grid3DHomeTabs.tsx / GridViewTabs.tsx 逐条提取）。 */
-object FoliaTab {
-    /** 容器 p-1（4px）与 rounded-3xl（24px） */
+object FoliaTab {    /** 容器 p-1（4px）与 rounded-3xl（24px） */
     val containerPadding: Dp = 4.dp
     val containerRadius: Dp = 24.dp
 
@@ -233,4 +232,33 @@ object FoliaTab {
     /** M60：选中胶囊滑块 spring(stiffness 460, damping 36, mass 0.9) → dampingRatio = 36/(2·√460·0.9) ≈ 0.885 */
     const val snapDampingRatio = 0.885f
     const val snapStiffness = 460f
+}
+
+/**
+ * 设置页控件几何（契约 11 号 §8 补齐 kit 时的取值）。
+ *
+ * 与页面级 Token 分开放：这些值只服务 [dev.folia.player.ui.kit] 里的通用控件，
+ * 业务页面不直接引用，避免把「控件长相」散到各处。
+ */
+object FoliaControl {
+    /** 分段控件整高（含内边距） */
+    val segmentHeight: Dp = 36.dp
+
+    /** 分段容器内边距（原版 p-0.75 ≈ 3px） */
+    val segmentInset: Dp = 3.dp
+
+    /** 分段项左右留白 */
+    val segmentItemPaddingH: Dp = 10.dp
+
+    /** 胶囊小标签高度 */
+    val chipHeight: Dp = 30.dp
+
+    /** 图片选项的色样高度 */
+    val picturePreviewHeight: Dp = 44.dp
+
+    /** 选中描边宽度 */
+    val selectionBorder: Dp = 2.dp
+
+    /** 设置分组内的行间距 */
+    val groupGap: Dp = 12.dp
 }
