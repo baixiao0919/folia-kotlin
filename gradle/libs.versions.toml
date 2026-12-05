@@ -13,6 +13,7 @@ oboe = "1.9.0"
 coreKtx = "1.13.1"
 datastore = "1.1.1"
 junit = "4.13.2"
+zxing = "3.5.3"
 
 [libraries]
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinxCoroutines" }
@@ -38,6 +39,7 @@ oboe = { module = "com.google.oboe:oboe", version.ref = "oboe" }
 androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

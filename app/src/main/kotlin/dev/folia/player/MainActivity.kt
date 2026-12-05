@@ -51,6 +51,7 @@ import dev.folia.player.ui.feature.morph.MorphFlightController
 import dev.folia.player.ui.feature.morph.MorphFlightOverlay
 import dev.folia.player.ui.screen.home.BravaisCollectionScreen
 import dev.folia.player.ui.screen.home.CollectionScreen
+import dev.folia.player.ui.screen.home.OnlineCollectionScreen
 import dev.folia.player.ui.screen.command.CommandEntry
 import dev.folia.player.ui.screen.command.CommandPalette
 import dev.folia.player.ui.screen.home.HomeScreen
@@ -197,6 +198,8 @@ private val CollectionSaver = Saver<HomeCard?, Map<String, Any>>(
                 "coverAlbumId" to it.coverAlbumId,
                 "isVirtual" to it.isVirtual,
                 "trackIds" to ArrayList(it.trackIds),
+                "onlineProvider" to (it.onlineProvider ?: ""),
+                "onlinePlaylistId" to (it.onlinePlaylistId ?: ""),
             )
         }
     },
@@ -211,6 +214,8 @@ private val CollectionSaver = Saver<HomeCard?, Map<String, Any>>(
             description = saved["description"] as String,
             coverAlbumId = saved["coverAlbumId"] as Long,
             isVirtual = saved["isVirtual"] as Boolean,
+            onlineProvider = (saved["onlineProvider"] as? String)?.takeIf { it.isNotBlank() },
+            onlinePlaylistId = (saved["onlinePlaylistId"] as? String)?.takeIf { it.isNotBlank() },
         )
     },
 )
@@ -367,6 +372,15 @@ private fun AppNav(
             val card = collection
             if (card == null) {
                 back()
+            } else if (card.onlineProvider != null) {
+                // 线上歌单卡：曲目要去平台读，走单独一页。
+                OnlineCollectionScreen(
+                    card = card,
+                    onBack = ::back,
+                    onPlay = { song -> viewModel.playOnline(song) },
+                    preparingTitle = preparingOnline?.name,
+                    onlineError = onlineError,
+                )
             } else if (isBravaisActive(activeSuite)) {
                 // 点歌单 = 在 bravais 这一套主题里翻到 collection 层（仍铺墙，−4°），不切 suite。
                 BravaisCollectionScreen(

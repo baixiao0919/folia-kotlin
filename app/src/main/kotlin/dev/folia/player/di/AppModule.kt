@@ -19,8 +19,18 @@ import dev.folia.data.DataStoreSettingsRepository
 import dev.folia.data.DataStoreThemeRepository
 import dev.folia.data.MediaStoreMusicLibrary
 import dev.folia.data.online.CachedOnlineTrackCache
+import dev.folia.data.online.FeiniuProvider
+import dev.folia.data.online.NeteaseProvider
 import dev.folia.data.online.KugouDeviceIdentity
 import dev.folia.data.online.KugouProvider
+import dev.folia.data.online.login.BodianLoginClient
+import dev.folia.data.online.login.BodianPlaylistClient
+import dev.folia.data.online.login.FeiniuLoginClient
+import dev.folia.data.online.login.FeiniuPlaylistClient
+import dev.folia.data.online.login.LoginRepositoryImpl
+import dev.folia.data.online.login.LoginSessionStore
+import dev.folia.data.online.login.NeteasePlaylistClient
+import dev.folia.data.online.login.OnlinePlaylistClients
 import dev.folia.data.online.OnlineMusicRepository
 import dev.folia.data.online.PersistentKugouDevice
 import dev.folia.domain.model.Track
@@ -30,6 +40,7 @@ import dev.folia.domain.repository.LibrarySuiteRepository
 import dev.folia.domain.repository.LibraryWallLookRepository
 import dev.folia.domain.repository.MusicLibrary
 import dev.folia.domain.repository.OnlineMusicFacade
+import dev.folia.domain.login.LoginController
 import dev.folia.domain.repository.OnlineProviderRegistry
 import dev.folia.domain.repository.OnlineTrackCache
 import dev.folia.domain.repository.PlaybackRestoreStore
@@ -120,8 +131,14 @@ object AppModule {
     @Singleton
     fun provideOnlineMusicFacade(
         device: KugouDeviceIdentity,
+        feiniuLogin: dev.folia.data.online.login.FeiniuLoginClient,
+        @ApplicationContext context: Context,
     ): OnlineMusicFacade {
         OnlineProviderRegistry.register(KugouProvider(device))
+        // 飞牛：搜索/取流/歌词都靠登录留下的会话，没登录时 UI 会因为 AUTH_REQUIRED 提示去登录。
+        OnlineProviderRegistry.register(FeiniuProvider(feiniuLogin))
+        // 网易云：搜索游客可用，取流要登录 Cookie（没有就报 subscription-required，不假装能播）。
+        OnlineProviderRegistry.register(NeteaseProvider(LoginSessionStore(context)))
         return OnlineMusicRepository()
     }
 
@@ -196,4 +213,38 @@ object AppModule {
     private fun openTrackFd(context: Context, track: Track): Int = runCatching {
         context.contentResolver.openFileDescriptor(Uri.parse(track.uri), "r")?.detachFd() ?: -1
     }.getOrDefault(-1)
+
+    /** 账号与登录：一个进程一份，窗口关掉不丢状态。 */
+    @Provides
+    @Singleton
+    fun provideLoginController(
+        @ApplicationContext context: Context,
+        device: KugouDeviceIdentity,
+    ): LoginController = LoginRepositoryImpl(context, device)
+
+    /** 飞牛登录客户端：设置页的歌单也要用它取「我的歌单」，所以单独给一份。 */
+    @Provides
+    @Singleton
+    fun provideFeiniuLogin(@ApplicationContext context: Context): FeiniuLoginClient =
+        FeiniuLoginClient(LoginSessionStore(context))
+
+    @Provides
+    @Singleton
+    fun provideOnlinePlaylists(
+        @ApplicationContext context: Context,
+        feiniu: FeiniuLoginClient,
+    ): OnlinePlaylistClients {
+        val store = LoginSessionStore(context)
+        val bodian = BodianLoginClient(store)
+        val clients = OnlinePlaylistClients(
+            listOf(
+                FeiniuPlaylistClient(feiniu),
+                NeteasePlaylistClient(store),
+                BodianPlaylistClient(bodian),
+            ),
+        )
+        // 墙上的卡片按需取歌单封面要用同一批客户端（凭据在里面）。
+        dev.folia.player.ui.feature.bravais.OnlineCoverCache.clients = clients
+        return clients
+    }
 }

@@ -61,4 +61,5 @@ dependencies {
     implementation(libs.androidx.media)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.zxing.core)
 }

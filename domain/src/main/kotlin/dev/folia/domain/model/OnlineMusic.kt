@@ -70,6 +70,8 @@ data class OnlineAudioSource(
     val quality: String = "standard",
     val preview: Boolean = false,
     val clipStartMs: Long? = null,
+    /** 取流时要带的请求头（飞牛这类「地址本身不带鉴权、必须带 Cookie」的平台用）。 */
+    val headers: Map<String, String> = emptyMap(),
 )
 
 /** 歌词一行。[timeMs] 是这一行开始的时间。 */

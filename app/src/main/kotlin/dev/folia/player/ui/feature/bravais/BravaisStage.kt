@@ -989,8 +989,17 @@ private fun BravaisTileFace(
                     Box(modifier = Modifier.fillMaxSize().background(coverBackground)) {
                         if (!tile.seeThrough) {
                             FoliaCover(
-                                key = card.coverAlbumId,
-                                load = { if (card.coverAlbumId >= 0) loadCover(card.coverAlbumId, 512) else null },
+                                key = card.coverUrl ?: card.coverAlbumId,
+                                load = {
+                                    val url = card.coverUrl
+                                    if (!url.isNullOrBlank()) {
+                                        OnlineCoverCache.load(card.onlineProvider.orEmpty(), url)
+                                    } else if (card.coverAlbumId >= 0) {
+                                        loadCover(card.coverAlbumId, 512)
+                                    } else {
+                                        null
+                                    }
+                                },
                                 modifier = Modifier.fillMaxSize(),
                                 contentDescription = card.name,
                                 placeholder = sampleCoverFor(card.id),

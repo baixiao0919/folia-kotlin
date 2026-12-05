@@ -1,6 +1,8 @@
 package dev.folia.player.ui.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
@@ -140,14 +143,38 @@ fun SearchScreen(
         Spacer(Modifier.height(FoliaSpacing.sm))
         when (tab) {
             0 -> LocalResults(q, results, onPick, colors)
-            else -> OnlineResults(
-                query = q,
-                state = online,
-                preparingTitle = preparingTitle,
-                error = onlineError,
-                onPlay = onPlayOnline,
-                colors = colors,
-            )
+            else -> Column(modifier = Modifier.fillMaxSize()) {
+                // 平台条：登录了哪家就搜哪家（对应 sonnet 的 provider 选择）。
+                if (onlineViewModel.providers.size > 1) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        onlineViewModel.providers.forEach { provider ->
+                            val selected = (online.providerId.ifBlank { onlineViewModel.providers.first().id }) == provider.id
+                            Text(
+                                text = provider.displayName,
+                                fontSize = 12.sp,
+                                color = if (selected) colors.onAccent else colors.textSecondary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) colors.accent else colors.fill)
+                                    .clickable { onlineViewModel.selectProvider(provider.id) }
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+                OnlineResults(
+                    query = q,
+                    state = online,
+                    preparingTitle = preparingTitle,
+                    error = onlineError,
+                    onPlay = onPlayOnline,
+                    onLoadMore = onlineViewModel::loadMore,
+                    colors = colors,
+                )
+            }
         }
     }
 }
@@ -194,6 +221,7 @@ private fun OnlineResults(
     preparingTitle: String?,
     error: String?,
     onPlay: (OnlineSong) -> Unit,
+    onLoadMore: () -> Unit,
     colors: FoliaColors,
 ) {
     if (query.isBlank()) {
@@ -273,6 +301,19 @@ private fun OnlineResults(
                             song.sourceRef.providerId,
                             fontSize = 11.sp,
                             color = colors.textTertiary,
+                        )
+                    }
+                }
+                if (state.nextOffset != null) {
+                    item {
+                        Text(
+                            text = if (state.loadingMore) "正在加载…" else "加载更多",
+                            fontSize = 12.sp,
+                            color = colors.accent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !state.loadingMore) { onLoadMore() }
+                                .padding(vertical = 14.dp),
                         )
                     }
                 }

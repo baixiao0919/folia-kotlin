@@ -129,14 +129,53 @@ fun buildPlaylistCards(playlists: List<Playlist>, tracksById: Map<String, Track>
         )
     }
 
-/** 首页内容投影入口：曲库 + 歌单 → 四组卡片。 */
-fun buildHomeContent(tracks: List<Track>, playlists: List<Playlist>): HomeContent {
-    if (tracks.isEmpty() && playlists.isEmpty()) return HomeContent.Empty
+/**
+ * 线上歌单卡（对照 sonnet `homeCards.ts`）：登录了哪个平台，就把那家「我的歌单」挂到 Folia 这一组，
+ * 排在本地歌单前面；卡上记着平台与歌单 id，点开再去平台读曲目。
+ */
+fun buildOnlinePlaylistCards(
+    online: List<dev.folia.data.online.login.ProviderPlaylist>,
+    album: Boolean = false,
+): List<HomeCard> =
+    online.map { playlist ->
+        HomeCard(
+            id = "online-${playlist.providerId}-${playlist.id}",
+            name = playlist.name,
+            type = if (album) HomeCardType.ALBUM else HomeCardType.PLAYLIST,
+            trackIds = emptyList(),
+            trackCount = playlist.trackCount,
+            description = onlineProviderLabel(playlist.providerId),
+            onlineProvider = playlist.providerId,
+            onlinePlaylistId = playlist.id,
+            coverUrl = playlist.coverUrl,
+        )
+    }
+
+/** 平台在卡片第二行显示的名字（对照 sonnet `readOnlineProviderLabel`）。 */
+fun onlineProviderLabel(providerId: String): String = when (providerId) {
+    "kugou" -> "酷狗概念版"
+    "netease" -> "网易云音乐"
+    "qq" -> "QQ 音乐"
+    "bodian" -> "波点音乐"
+    "feiniu" -> "飞牛"
+    "lxmusic", "lx" -> "洛雪音乐"
+    else -> providerId
+}
+
+/** 首页内容投影入口：曲库 + 歌单 + 线上歌单 → 四组卡片。 */
+fun buildHomeContent(
+    tracks: List<Track>,
+    playlists: List<Playlist>,
+    online: List<dev.folia.data.online.login.ProviderPlaylist> = emptyList(),
+): HomeContent {
+    if (tracks.isEmpty() && playlists.isEmpty() && online.isEmpty()) return HomeContent.Empty
     val tracksById = tracks.associateBy { it.id }
+    val onlinePlaylists = online.filter { it.kind != "album" }
+    val onlineAlbums = online.filter { it.kind == "album" }
     return HomeContent.Ready(
-        foliaCards = buildPlaylistCards(playlists, tracksById),
+        foliaCards = buildOnlinePlaylistCards(onlinePlaylists) + buildPlaylistCards(playlists, tracksById),
         folders = buildFolderCards(tracks),
-        albums = buildAlbumCards(tracks),
+        albums = buildOnlinePlaylistCards(onlineAlbums, album = true) + buildAlbumCards(tracks),
         artists = buildArtistCards(tracks),
     )
 }

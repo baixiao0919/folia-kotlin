@@ -67,6 +67,8 @@ import dev.folia.domain.device.Orientation
 import dev.folia.domain.model.ThemeMode
 import dev.folia.player.integration.CrashLog
 import dev.folia.player.ui.kit.FoliaChipRow
+import dev.folia.player.ui.login.AccountSection
+import dev.folia.player.ui.login.LoginWindow
 import dev.folia.player.ui.kit.FoliaPictureChoice
 import dev.folia.player.ui.kit.FoliaSegmented
 import dev.folia.player.ui.kit.FoliaSettingBlock
@@ -113,6 +115,7 @@ fun SettingsScreen(
     var pageId by rememberSaveable { mutableStateOf(SettingsSchema.pagesOf(SettingsSchema.groups[0]).first().id) }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
+    var loginOpen by rememberSaveable { mutableStateOf<String?>(null) }
 
     val groups = SettingsSchema.groups
     val group = groups[groupIndex.coerceIn(groups.indices)]
@@ -222,6 +225,8 @@ fun SettingsScreen(
                                     SpecList(page.specs, values, settingsViewModel::set)
                                 }
 
+                                "account" -> AccountSection(onOpenLogin = { providerId -> loginOpen = providerId })
+
                                 "home" -> {
                                     HomeAndPlaylistPage()
                                     SpecList(page.specs, values, settingsViewModel::set, firstGroup = false)
@@ -241,6 +246,10 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                if (loginOpen != null) {
+                    LoginWindow(initialProviderId = loginOpen, onClose = { loginOpen = null })
                 }
 
                 SettingsDrawer(

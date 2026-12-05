@@ -250,6 +250,12 @@ object SettingsSchema {
         ),
     )
 
+    // ---- 音乐 / 账号与登录 ----
+    private val account = SettingsPage(
+        id = "account", group = "音乐", title = "账号与登录",
+        specs = emptyList(),
+    )
+
     // ---- 高级 / 模组 ----
     private val mods = SettingsPage(
         id = "mods", group = "高级", title = "模组",
@@ -270,7 +276,7 @@ object SettingsSchema {
     val groups: List<String> = listOf("界面", "音乐", "应用", "高级")
 
     val pages: List<SettingsPage> = listOf(
-        appearance, player, home, graphics, playback, lyrics, general, interaction, storage, mods, developer,
+        appearance, player, home, graphics, playback, account, lyrics, general, interaction, storage, mods, developer,
     )
 
     fun pagesOf(group: String): List<SettingsPage> = pages.filter { it.group == group }

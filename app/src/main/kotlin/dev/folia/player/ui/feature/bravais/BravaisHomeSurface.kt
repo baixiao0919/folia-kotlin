@@ -60,6 +60,10 @@ data class BravaisCardUi(
     val tag: String,
     val coverAlbumId: Long,
     val trackCount: Int,
+    /** 线上卡片的封面地址；本地卡是 null。 */
+    val coverUrl: String? = null,
+    /** 线上卡属于哪个平台（取封面要用那家的登录凭据）。 */
+    val onlineProvider: String? = null,
     /** 曲目卡（集合页里的歌）：单击就地展开，再点播放；集合卡（歌单/专辑）单击进层。 */
     val isTrack: Boolean = false,
 )

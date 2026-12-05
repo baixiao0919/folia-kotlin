@@ -110,7 +110,7 @@ class CachedOnlineTrackCache(
         val file = cached ?: run {
             val source = facade.resolveAudioSource(song)
             val target = File(dir, "$safeName.${extensionOf(source.url)}")
-            download(source.url, target)
+            download(source.url, target, source.headers)
             target
         }
         Track(
@@ -129,13 +129,14 @@ class CachedOnlineTrackCache(
         return if (ext in setOf("mp3", "flac", "m4a", "aac", "ogg", "wav")) ext else "mp3"
     }
 
-    private fun download(url: String, target: File) {
+    private fun download(url: String, target: File, headers: Map<String, String> = emptyMap()) {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = 10_000
             connection.readTimeout = 20_000
             connection.instanceFollowRedirects = true
             connection.setRequestProperty("User-Agent", HttpJson.USER_AGENT)
+            headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
             val status = connection.responseCode
             if (status !in 200..299) {
                 throw OnlineProviderError(

@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -23,6 +24,7 @@ class HomeViewModel @Inject constructor(
     private val catalog: LibraryCatalog,
     playlistRepository: PlaylistRepository,
     private val coverLoader: CoverLoader,
+    private val onlineClients: dev.folia.data.online.login.OnlinePlaylistClients,
 ) : ViewModel() {
 
     val tracks: StateFlow<List<Track>> = catalog.tracks
@@ -32,11 +34,34 @@ class HomeViewModel @Inject constructor(
         viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList(),
     )
 
-    val content: StateFlow<HomeContent> =
-        combine(catalog.tracks, playlists, ::buildHomeContent)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeContent.Loading)
+    /** 线上歌单：登录了哪个平台就取哪家（没登录的客户端回 null，跳过）。 */
+    private val online = kotlinx.coroutines.flow.MutableStateFlow<List<dev.folia.data.online.login.ProviderPlaylist>>(emptyList())
 
-    fun refreshLibrary() = catalog.refresh()
+    init {
+        viewModelScope.launch {
+            online.value = loadOnlinePlaylists()
+        }
+    }
+
+    private suspend fun loadOnlinePlaylists(): List<dev.folia.data.online.login.ProviderPlaylist> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val collected = mutableListOf<dev.folia.data.online.login.ProviderPlaylist>()
+            onlineClients.all().forEach { client ->
+                runCatching { client.playlists() }.getOrNull()?.let { collected += it }
+            }
+            collected
+        }
+
+    val content: StateFlow<HomeContent> =
+        combine(catalog.tracks, playlists, online) { tracks, lists, onlineLists ->
+            buildHomeContent(tracks, lists, onlineLists)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeContent.Loading)
+
+    /** 重扫曲库，顺手把线上歌单也重新问一遍。 */
+    fun refreshLibrary() {
+        catalog.refresh()
+        viewModelScope.launch { online.value = loadOnlinePlaylists() }
+    }
 
     /** 封面加载：UI 通过 produceState 调用（G4）。 */
     suspend fun loadCover(albumId: Long, sizePx: Int): android.graphics.Bitmap? =

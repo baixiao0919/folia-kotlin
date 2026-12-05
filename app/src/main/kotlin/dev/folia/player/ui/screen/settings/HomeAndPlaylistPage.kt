@@ -33,6 +33,7 @@ import dev.folia.player.ui.kit.FoliaSegmented
 import dev.folia.player.ui.kit.FoliaSettingBlock
 import dev.folia.player.ui.kit.FoliaSettingRow
 import dev.folia.player.ui.kit.FoliaSettingsGroup
+import dev.folia.player.ui.settings.PlaylistSection
 import dev.folia.player.ui.kit.FoliaToggle
 import dev.folia.player.ui.state.suite.LibrarySuiteViewModel
 import dev.folia.player.ui.state.suite.LibraryWallLookViewModel
@@ -81,6 +82,10 @@ fun HomeAndPlaylistPage(
                 color = FoliaTheme.colors.textTertiary,
                 fontSize = FoliaType.hint,
             )
+        }
+
+        FoliaSettingsGroup(title = "歌单") {
+            PlaylistSection()
         }
 
         if (isBravaisActive(active)) {

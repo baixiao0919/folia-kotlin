@@ -121,6 +121,8 @@ private fun HomeCard.toBravaisUi(): BravaisCardUi = BravaisCardUi(
     tag = type.bravaisLabel(),
     coverAlbumId = coverAlbumId,
     trackCount = trackCount,
+    coverUrl = coverUrl,
+    onlineProvider = onlineProvider,
 )
 
 private fun HomeCardType.bravaisLabel(): String = when (this) {
